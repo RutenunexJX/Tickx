@@ -934,33 +934,6 @@ private slots:
             savePreview(&window, QStringLiteral("notification-") + mode);
             wave::ui::dismissNotification(&window);
 
-            bool inspectedLaneDialog = false;
-            QTimer dialogGuard;
-            dialogGuard.setSingleShot(true);
-            connect(&dialogGuard, &QTimer::timeout, &window, [] {
-                if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) dialog->reject();
-            });
-            dialogGuard.start(2000);
-            QTimer::singleShot(0, &window, [&] {
-                auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget()); QVERIFY(dialog);
-                auto* edit = dialog->findChild<QLineEdit*>(QStringLiteral("LanePropertiesColorEdit")); QVERIFY(edit);
-                auto* choose = dialog->findChild<QPushButton*>(QStringLiteral("LanePropertiesColorEditChooseButton"));
-                QVERIFY(qobject_cast<ElaPushButton*>(choose));
-                auto* form = dialog->findChild<QFormLayout*>(); QVERIFY(form);
-                auto* caption = qobject_cast<ElaText*>(form->labelForField(edit->parentWidget())); QVERIFY(caption);
-                QCOMPARE(caption->buddy(), edit->parentWidget());
-                auto* error = dialog->findChild<QLabel*>(QStringLiteral("LanePropertiesError")); QVERIFY(error);
-                QVERIFY(!qobject_cast<ElaText*>(error));
-                savePreview(dialog, QStringLiteral("lane-properties-") + mode);
-                inspectedLaneDialog = true;
-                dialog->reject();
-            });
-            const auto beforeColor = wave::findLane(window.project().scenarios.front(), "lane-data")->color;
-            window.openLanePropertiesPreview(QStringLiteral("lane-data"));
-            dialogGuard.stop();
-            QVERIFY(inspectedLaneDialog);
-            QCOMPARE(wave::findLane(window.project().scenarios.front(), "lane-data")->color, beforeColor);
-
             wave::ui::Dialog gallery(&window);
             gallery.setWindowTitle(QStringLiteral("Parameter controls — ") + mode);
             auto* layout = new wave::ui::FormLayout(&gallery);

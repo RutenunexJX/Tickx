@@ -618,17 +618,6 @@ private:
                 if (result)
                     execute(std::make_unique<wave::ChangeClockCommand>(project_, scenario(), clockId, *result));
             });
-        add(tr("Properties"), "waveEditorProperties", [this, id] {
-            prepareEdit();
-            const auto* selected = wave::findLane(scenario(), id.toStdString());
-            require(selected, "The signal is unavailable.");
-            const auto result = [&] {
-                const QScopedValueRollback<bool> modal(dialogOpen_, true);
-                return wave::promptLaneProperties(this, project_, scenario(), *selected, false);
-            }();
-            if (result)
-                execute(std::make_unique<wave::ChangeLaneCommand>(project_, scenario(), id.toStdString(), *result));
-        });
         menu->addSeparator();
         for (const auto direction : {-1, 1}) {
             add(direction < 0 ? tr("Move up") : tr("Move down"),

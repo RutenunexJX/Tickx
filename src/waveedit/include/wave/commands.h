@@ -812,43 +812,6 @@ private:
     std::optional<Scenario> after_;
 };
 
-class HideLaneCommand final : public EditCommand {
-public:
-    HideLaneCommand(Scenario& scenario, std::string laneId);
-
-    void redo() override;
-    void undo() override;
-    [[nodiscard]] std::string description() const override;
-    [[nodiscard]] bool hasEffect() const noexcept override;
-
-private:
-    ScenarioRef scenario_;
-    std::string laneId_;
-    bool wasVisible_{false};
-    bool hidesGroup_{false};
-};
-
-class HideLanesCommand final : public EditCommand {
-public:
-    HideLanesCommand(
-        Scenario& scenario,
-        std::vector<std::string> laneIds);
-
-    void redo() override;
-    void undo() override;
-    [[nodiscard]] std::string description() const override;
-    [[nodiscard]] bool hasEffect() const noexcept override;
-
-private:
-    struct Visibility {
-        std::string laneId;
-        bool visible{false};
-    };
-
-    ScenarioRef scenario_;
-    std::vector<Visibility> before_;
-};
-
 class ShowLaneCommand final : public EditCommand {
 public:
     ShowLaneCommand(Scenario& scenario, std::string laneId);

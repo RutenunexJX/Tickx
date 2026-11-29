@@ -693,37 +693,15 @@ private slots:
         qApp->setPalette(savedPalette); wave::ui::applyTheme(wave::waveformColorScheme(savedPalette));
     }
 
-    void bindingAndStyleDialogsUndo()
+    void styleDialogUndo()
     {
-        auto p=project(); auto other=p.clockDomains.front(); other.id="slow-clock"; other.name="Slow clock"; other.period*=2;
-        p.clockDomains.push_back(other);
+        auto p=project();
         wave::MainWindow window(p); window.show(); QTest::qWait(150);
         auto* undo=window.findChild<QAction*>("UndoAction"); auto* redo=window.findChild<QAction*>("RedoAction");
         QTimer guard; guard.setSingleShot(true);
         connect(&guard,&QTimer::timeout,&window,[] {
             if (auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget())) dialog->reject();
         });
-        for (const auto& clockId : {QString("slow-clock"),QString{}}) {
-            bool inspected=false;
-            QTimer::singleShot(0,&window,[&] {
-                auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget()); QVERIFY(dialog);
-                auto* binding=dialog->findChild<QComboBox*>("LanePropertiesClockCombo"); QVERIFY(binding);
-                binding->setCurrentIndex(binding->findData(clockId));
-                auto* preset=dialog->findChild<QComboBox*>("SignalStylePreset"); QVERIFY(preset);
-                preset->setCurrentIndex(preset->findData("cute"));
-                QVERIFY(!dialog->findChild<QComboBox*>("SignalStyleEdge"));
-                QVERIFY(!dialog->findChild<QComboBox*>("SignalStyleCorners"));
-                screenshot(dialog,"signal-properties"); inspected=true;
-                dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
-            });
-            guard.start(2000); window.openLanePropertiesPreview("lane-request"); guard.stop(); QVERIFY(inspected);
-            const auto changed=window.project(); const auto* lane=wave::findLane(changed.scenarios.front(),"lane-request");
-            QCOMPARE(QString::fromStdString(lane->clockDomainId),clockId);
-            QCOMPARE(wave::signalStyleSettings(lane->extensions).preset,QString("cute"));
-            QVERIFY(!wave::resolvedSignalStyle(&changed,*lane,wave::WaveformColorScheme::Light).trapezoid);
-            const auto loaded=wave::deserializeProject(wave::serializeProject(changed)); QVERIFY(loaded.ok()); QVERIFY(*loaded.project==changed);
-            undo->trigger(); QVERIFY(window.project()==p); redo->trigger(); QVERIFY(window.project()==changed); undo->trigger();
-        }
         auto* styleAction=window.findChild<QAction*>("SignalStyleDefaultsAction"); QVERIFY(styleAction);
         QTimer::singleShot(0,&window,[&] {
             auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget()); QVERIFY(dialog);

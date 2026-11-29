@@ -60,12 +60,12 @@ Current interaction guide. The following is usage documentation, not an iteratio
 - 左侧信号名区域支持单击选择、拖动重排、`Delete` / `Backspace` 删除。单击后状态栏立即显示
   当前信号名、Delete 的实际目标和 `F2` 入口；若同次取消 Marker 或范围选择，也会明确报告。
   双击信号名或按 `F2` 就地重命名，入口显示目标信号名；Enter 或点击别处提交，Esc 取消并恢复
-  当前信号及 Delete/F2 提示。右键参数菜单取消后保留同一目标反馈。空名或重名会保留编辑框与焦点并原处说明原因，
+  当前信号及 Delete/F2 提示。右键菜单取消后保留同一目标反馈。空名或重名会保留编辑框与焦点并原处说明原因，
   成功重命名是一个可撤销命令。删除确认会先显示将清理的 Event/Relation 准确数量和 `Ctrl+Z`；
-  完成后状态栏显示信号名、实际清理数量和恢复方式，Undo 后显示 `Ctrl+Y`。右键轻量入口可修改
-  Clock 周期/频率、phase、duty 分子/分母、active edge 和 reset/disable condition，以及 Bit/Bus 常用参数；
+  完成后状态栏显示信号名、实际清理数量和恢复方式，Undo 后显示 `Ctrl+Y`。右键时钟标题可修改
+  周期或频率、相位、占空比分子和分母、有效边沿及复位条件。
   duty 分子/分母支持完整正 `qint64`，不会把合法大分数静默钳到较小范围。
-  无效时间、duty 或颜色会在同一对话框中就地说明，保留全部输入并聚焦错误字段；真实
+  无效时间或占空比会在同一对话框中就地说明，保留全部输入并聚焦错误字段；真实
   修改后状态栏显示当前参数与 `Ctrl+Z`，原值确认显示 `no properties changed`，不新增 Undo、
   不清除 Redo，也不标记未保存。标题拖动期间按 Esc 会立即清除插入反馈并取消重排，随后释放
   鼠标不会提交 `MoveLaneCommand`；成功放下会显示信号名、原位置→新位置和 `Ctrl+Z`，原位放下
@@ -76,17 +76,11 @@ Current interaction guide. The following is usage documentation, not an iteratio
   后续修改周期不会影响原时钟；普通信号保留原时钟关联。Event、Relation 与 trace mapping 不随波形复制。
   整个动作只产生一个 Undo，副本立即选中并可按 `F2` 改名。显式范围存在时，同一 Edit 动作和 `Ctrl+D`
   自动改为复制范围；从信号标题右键直接请求整信号复制时仍保留范围并提示先按 Esc。文本框焦点不会触发复制。
-- 选中可见信号或 Group 后，Edit 菜单会显示对应的 `Hide selected signal` / `Hide selected group`，标题右键也提供
-  `Hide signal` / `Hide group`；触发后立即从画布隐藏，不打开确认或属性窗口。标题选择、范围目标和便携面板同步清理，
-  状态栏显示隐藏对象、当前 `Show N hidden items` 恢复入口和 `Ctrl+Z`。每次隐藏只产生一个 `Hide lane` / `Hide group`
-  Undo，Redo 使用同一稳定 ID；显式范围存在时保持范围并提示先按 Esc。高级属性中的 `Visible` 仍用于完整参数编辑。
-
-- 在高级 Lane/Group 属性中关闭 `Visible` 后，画布末尾和 Edit 菜单会显示
-  `Show N hidden items`。按钮主体和 Edit 动作仍一次恢复全部；存在多个隐藏项时，按钮箭头会按名称列出
+- 打开含隐藏信号或 Group 的工程时，画布末尾和 Edit 菜单显示 `Show N hidden items`。
+  点击可恢复全部项目。若有多个隐藏项，按钮箭头会按名称列出
   隐藏信号与 Group，可只恢复其中一项。单项恢复保持原顺序和稳定 ID，立即选中并仅做必要的纵向揭示，
   不改变水平滚动、缩放或编辑光标；状态栏显示剩余隐藏数量和 `Ctrl+Z`。只剩一个隐藏项时按钮保持单击
   直达，不增加菜单步骤。单项或全部恢复均各自产生一个 Undo；显式范围存在时保持原选择并提示先按 Esc。
-  被隐藏信号的标题选择、波形选择和 Bus 编辑栏会立即清除。
 - 可见 Group 现在是标准可折叠层级：标题箭头、`Left` / `Right` 或右键
   `Collapse group` / `Expand group` 使用同一状态，成员标题缩进并显示连续层级引导线。折叠仅收起
   当前 Scenario 视图中的成员行，不修改 Lane `visible`、工程 JSON、Saved 或 Undo；若成员正处于
@@ -94,7 +88,7 @@ Current interaction guide. The following is usage documentation, not an iteratio
   URI 或其他显式定位成员时自动展开；隐藏或删除折叠 Group 后成员立即恢复显示，不会遗留不可见
   信号。每个 Scenario 在当前会话中分别记住折叠状态。
 - Group 标题与信号标题仍使用同一套直接操作：单击选择、拖动重排、双击或 `F2` 就地重命名、
-  `Delete` / `Backspace` 删除；右键提供折叠入口及完整 Group 属性。选择、取消、完成及
+  `Delete` / `Backspace` 删除；右键可折叠或展开分组。选择、取消、完成及
   Add/Change/Move/Remove 的 Undo/Redo 均明确使用 group 名称；删除前说明成员将被解组，Undo
   原子恢复 Group 和成员关系。
 - 长层级信号名在固定列宽内使用中间省略，保留可辨识的首尾；悬浮信号标题显示完整名称。Signals 与波形之间的
@@ -360,7 +354,7 @@ Current interaction guide. The following is usage documentation, not an iteratio
   Esc 返回直接波形编辑，活动、临时和选中状态清除，持久锁定光标保留。进入 Measure 会关闭
   Bus 直接编辑面板，测量 Bus 时也不会重新弹出；波形右键只提示返回直接编辑，不提供写值命令。
   退出时取消尚未释放的平移、空格手势与吸附提示；左键或右键选择信号标题会取消锁定 Marker 选中，
-  并把状态栏切换为当前信号及 Delete/F2 的真实目标；取消右键参数菜单后该反馈仍保留。
+  并把状态栏切换为当前信号及 Delete/F2 的真实目标；取消右键菜单后该反馈仍保留。
 - Undo/Redo 不在菜单或工具栏显示，仅保留 `Ctrl+Z` / `Ctrl+Y`。执行后状态栏
   显示 `Undid` / `Redid`、具体命令及相反快捷键，明确本次恢复结果和下一步。可见、启用且可编辑的
   文本框持有焦点时，Ctrl+Z/Ctrl+Y 只查询该文本会话；即使字段已无本地历史，也不会泄漏到波形命令栈。
@@ -380,9 +374,6 @@ Current interaction guide. The following is usage documentation, not an iteratio
   `Reload`、`Save As…`、`Overwrite` 和 `Cancel`；只有用户明确选择 Overwrite 才覆盖外部变更。
 - File > Export 同时导出 SVG 和 PNG，跟随当前波形及背景样式。VCD/FST/CSV 导入、Expected/Actual 对比、报告和
   跨应用桥接由 `wave-compare`、`wave-bridge` 等 CLI 提供，不占用桌面工作区。
-- Edit 菜单保留 Add lane 与 Lane / group properties；Add group 独立菜单入口已移除，分组功能和既有数据保留。空名称、与现有信号或 group 重复的名称、无效位宽、Enum 映射、时钟/分组引用或颜色，
-  以及会使现有 Segment/Event 失效的类型或位宽变更，均会在窗口内原位提示并保留全部草稿与焦点；
-  原值确认不会产生脏状态或撤销项。属性变更、依赖感知删除和显示顺序调整均保留 stable ID，并以单个命令撤销/重做。
 - `waveworkbench://open` 按 Project/Scenario/Lane 稳定 ID 和整数 tick 打开或定位。
 所有时间均以整数 tick 持久化。画布中的浮点数只用于时间到像素的视图变换，不作为工程
 时间事实。

@@ -119,7 +119,6 @@ int main(int argc, char* argv[])
     QString deskGridEndpoint;
     QString deskGridNode;
     QString screenshotPath;
-    QString laneDialogScreenshotPath;
     QString editMenuScreenshotPath;
     bool waveformOnlySmoke = false;
     QString waveformOnlyScreenshotPath;
@@ -189,9 +188,6 @@ int main(int argc, char* argv[])
             compareMode = true;
         } else if (argument.startsWith(QStringLiteral("--screenshot="))) {
             screenshotPath = argument.mid(QStringLiteral("--screenshot=").size());
-        } else if (argument.startsWith(QStringLiteral("--lane-dialog-screenshot="))) {
-            laneDialogScreenshotPath = argument.mid(
-                QStringLiteral("--lane-dialog-screenshot=").size());
         } else if (argument.startsWith(QStringLiteral("--edit-menu-screenshot="))) {
             editMenuScreenshotPath = argument.mid(
                 QStringLiteral("--edit-menu-screenshot=").size());
@@ -358,7 +354,6 @@ int main(int argc, char* argv[])
         || canvasAddLaneSmoke
         || scenarioSwitchSmoke
         || !screenshotPath.isEmpty()
-        || !laneDialogScreenshotPath.isEmpty()
         || !editMenuScreenshotPath.isEmpty()
         || !autosaveSmokePath.isEmpty();
     if (automationMode && !testSettingsDirectory.isEmpty()) {
@@ -9753,8 +9748,6 @@ int main(int argc, char* argv[])
                 QStringLiteral("CanvasShowHiddenLanesButton"));
             auto* showAction = window.findChild<QAction*>(
                 QStringLiteral("ShowHiddenLanesAction"));
-            auto* hideAction = window.findChild<QAction*>(
-                QStringLiteral("HideLaneAction"));
             auto* undoAction = window.findChild<QAction*>(QStringLiteral("UndoAction"));
             auto* redoAction = window.findChild<QAction*>(QStringLiteral("RedoAction"));
             auto* saveState = &window;
@@ -9764,12 +9757,12 @@ int main(int argc, char* argv[])
             const auto* initialGroup = wave::findLane(
                 window.project().scenarios.front(),
                 "group-handshake");
-            if (!canvas || !showButton || !showAction || !hideAction || !undoAction || !redoAction
-                || !saveState || !initialLane || !initialLane->visible
+            if (!canvas || !showButton || !showAction || !undoAction || !redoAction
+                || !saveState || !initialLane || initialLane->visible
                 || !initialGroup || initialGroup->visible
                 || !showButton->isVisible() || !showAction->isVisible()
-                || showButton->text() != QStringLiteral("Show 1 hidden item")
-                || showAction->text() != QStringLiteral("Show 1 hidden item")
+                || showButton->text() != QStringLiteral("Show 2 hidden items")
+                || showAction->text() != QStringLiteral("Show 2 hidden items")
                 || saveState->property("saveStateText").toString() != QStringLiteral("Saved")) {
                 qCritical().noquote()
                     << "Hidden-item start diagnostic: canvas=" << (canvas != nullptr)
@@ -9832,135 +9825,8 @@ int main(int argc, char* argv[])
 
             canvas->verticalScrollBar()->setValue(0);
             QCoreApplication::processEvents();
-            auto requestY = laneCenter("lane-request");
-            if (requestY < 40 || requestY >= canvas->viewport()->height()) {
-                fail(QStringLiteral("The request signal is outside the visible canvas"));
-                return;
-            }
-            canvas->setFocus(Qt::OtherFocusReason);
-            clickHeader(QPoint(80, requestY));
-            QCoreApplication::processEvents();
-            if (canvas->selectedLaneId() != QStringLiteral("lane-request")
-                || !hideAction->isEnabled()
-                || !hideAction->text().contains(QStringLiteral("Hide selected signal"))) {
-                fail(QStringLiteral("Selecting a signal did not expose the Edit hide action"));
-                return;
-            }
-
-            sendKey(canvas, Qt::Key_Right, Qt::ShiftModifier);
-            QCoreApplication::processEvents();
-            hideAction->trigger();
-            QCoreApplication::processEvents();
-            const auto* rangeGuardLane = wave::findLane(
-                window.project().scenarios.front(),
-                "lane-request");
-            if (!canvas->hasExplicitRangeSelection()
-                || !rangeGuardLane || !rangeGuardLane->visible
-                || !window.statusBar()->currentMessage().contains(
-                    QStringLiteral("Esc clears"))
-                || !window.statusBar()->currentMessage().contains(
-                    QStringLiteral("before hiding a whole item"))) {
-                fail(QStringLiteral("Hide action discarded an explicit range instead of explaining recovery"));
-                return;
-            }
-            sendKey(canvas, Qt::Key_Escape);
-            QCoreApplication::processEvents();
-            requestY = laneCenter("lane-request");
-            clickHeader(QPoint(80, requestY));
-            QCoreApplication::processEvents();
-
-            hideAction->trigger();
-            QCoreApplication::processEvents();
-            const auto* hiddenByEdit = wave::findLane(
-                window.project().scenarios.front(),
-                "lane-request");
-            if (!hiddenByEdit || hiddenByEdit->visible
-                || !canvas->selectedLaneId().isEmpty()
-                || hideAction->isEnabled()
-                || !showButton->isVisible()
-                || !showButton->geometry().intersects(canvas->viewport()->rect())
-                || showButton->text() != QStringLiteral("Show 2 hidden items")
-                || !showAction->isVisible()
-                || showAction->text() != QStringLiteral("Show 2 hidden items")
-                || saveState->property("saveStateText").toString() != QStringLiteral("Unsaved changes")
-                || !window.statusBar()->currentMessage().contains(
-                    QStringLiteral("Hidden signal req"))
-                || !window.statusBar()->currentMessage().contains(
-                    QStringLiteral("Show 2 hidden items"))
-                || !window.statusBar()->currentMessage().contains(
-                    QStringLiteral("Ctrl+Z"))
-                || !undoAction->text().contains(QStringLiteral("Hide lane"))
-                || QApplication::activeModalWidget()) {
-                fail(QStringLiteral("Edit hide did not remove one signal with clear recovery feedback"));
-                return;
-            }
-            if (!hiddenLaneScreenshotPath.isEmpty()
-                && !window.grab().save(hiddenLaneScreenshotPath)) {
-                fail(QStringLiteral("Cannot save quick-hide screenshot"));
-                return;
-            }
-
-            undoAction->trigger();
-            QCoreApplication::processEvents();
-            const auto* restoredAfterEditUndo = wave::findLane(
-                window.project().scenarios.front(),
-                "lane-request");
-            const auto* baselineHiddenGroup = wave::findLane(
-                window.project().scenarios.front(),
-                "group-handshake");
-            if (!restoredAfterEditUndo || !restoredAfterEditUndo->visible
-                || !baselineHiddenGroup || baselineHiddenGroup->visible
-                || !showButton->isVisible()
-                || showButton->text() != QStringLiteral("Show 1 hidden item")
-                || saveState->property("saveStateText").toString() != QStringLiteral("Saved")
-                || !window.statusBar()->currentMessage().contains(
-                    QStringLiteral("Undid Hide lane"))) {
-                fail(QStringLiteral("One Undo did not restore the signal and saved baseline"));
-                return;
-            }
-
-            requestY = laneCenter("lane-request");
-            clickHeader(QPoint(80, requestY));
-            QCoreApplication::processEvents();
-            bool contextHideHandled = false;
-            QTimer::singleShot(
-                0,
-                &application,
-                [&contextHideHandled] {
-                    auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
-                    auto* hide = menu
-                        ? menu->findChild<QAction*>(
-                              QStringLiteral("HideLaneContextAction"))
-                        : nullptr;
-                    if (!menu
-                        || menu->objectName() != QStringLiteral("LaneHeaderContextMenu")
-                        || !hide
-                        || hide->text() != QStringLiteral("Hide signal")) {
-                        if (menu) menu->close();
-                        return;
-                    }
-                    contextHideHandled = true;
-                    hide->trigger();
-                    menu->close();
-                });
-            const QPoint contextPoint(80, requestY);
-            QContextMenuEvent contextEvent(
-                QContextMenuEvent::Mouse,
-                contextPoint,
-                canvas->viewport()->mapToGlobal(contextPoint));
-            QCoreApplication::sendEvent(canvas->viewport(), &contextEvent);
-            QCoreApplication::processEvents();
-            const auto* hiddenLane = wave::findLane(
-                window.project().scenarios.front(),
-                "lane-request");
-            if (!contextHideHandled || !hiddenLane || hiddenLane->visible
-                || !canvas->selectedLaneId().isEmpty()
-                || !showButton->isVisible()
-                || showButton->text() != QStringLiteral("Show 2 hidden items")
-                || !window.statusBar()->currentMessage().contains(
-                    QStringLiteral("Hidden signal req"))
-                || QApplication::activeModalWidget()) {
-                fail(QStringLiteral("Signal header context action did not hide one signal without a dialog"));
+            if (!hiddenLaneScreenshotPath.isEmpty() && !window.grab().save(hiddenLaneScreenshotPath)) {
+                fail(QStringLiteral("Cannot capture the legacy project's hidden-item recovery controls"));
                 return;
             }
             auto* hiddenMenu = showButton->menu();
@@ -10249,7 +10115,6 @@ int main(int argc, char* argv[])
             }
 
             undoAction->trigger();
-            undoAction->trigger();
             QCoreApplication::processEvents();
             const auto* baselineLane = wave::findLane(
                 window.project().scenarios.front(),
@@ -10257,16 +10122,16 @@ int main(int argc, char* argv[])
             const auto* baselineGroup = wave::findLane(
                 window.project().scenarios.front(),
                 "group-handshake");
-            if (!baselineLane || !baselineLane->visible
+            if (!baselineLane || baselineLane->visible
                 || !baselineGroup || baselineGroup->visible
                 || !showButton->isVisible() || !showAction->isVisible()
-                || showButton->text() != QStringLiteral("Show 1 hidden item")
+                || showButton->text() != QStringLiteral("Show 2 hidden items")
                 || saveState->property("saveStateText").toString() != QStringLiteral("Saved")
                 || window.windowTitle().contains(QStringLiteral(" *"))
                 || !window.statusBar()->currentMessage().contains(
                     QStringLiteral("back to saved version"))) {
                 fail(QStringLiteral(
-                    "Undoing hide and restore did not return to the exact Saved baseline"));
+                    "Undoing restore did not return to the saved legacy visibility"));
                 return;
             }
 
@@ -10371,9 +10236,7 @@ int main(int argc, char* argv[])
                             != QStringLiteral("Create group")
                         || !name
                         || !error
-                        || !accept
-                        || dialog->findChild<QLineEdit*>(
-                               QStringLiteral("LanePropertiesNameEdit"))) {
+                        || !accept) {
                         if (dialog) dialog->reject();
                         return;
                     }
@@ -11389,16 +11252,12 @@ int main(int argc, char* argv[])
                         || groupMenu->title()
                             != QStringLiteral(
                                 "Move selected signals to group")
-                        || !parameters
-                        || parameters->isEnabled()
+                        || parameters
                         || !duplicate
                         || !duplicate->isEnabled()
                         || duplicate->text()
                             != QStringLiteral("Duplicate selected signals")
-                        || !hide
-                        || !hide->isEnabled()
-                        || hide->text()
-                            != QStringLiteral("Hide selected signals")
+                        || hide
                         || !removeAction
                         || removeAction->text()
                             != QStringLiteral(
@@ -11797,89 +11656,6 @@ int main(int argc, char* argv[])
                     "Batch cleanup could not recreate the three-signal header selection"));
                 return;
             }
-            bool batchHideHandled = false;
-            QTimer::singleShot(
-                0,
-                &application,
-                [&batchHideHandled] {
-                    auto* menu = qobject_cast<QMenu*>(
-                        QApplication::activePopupWidget());
-                    auto* hide = menu
-                        ? menu->findChild<QAction*>(
-                              QStringLiteral("HideLaneContextAction"))
-                        : nullptr;
-                    auto* remove = menu
-                        ? menu->findChild<QAction*>(
-                              QStringLiteral("RemoveLaneContextAction"))
-                        : nullptr;
-                    if (!menu
-                        || !hide
-                        || !hide->isEnabled()
-                        || hide->text()
-                            != QStringLiteral("Hide selected signals")
-                        || !remove
-                        || remove->text()
-                            != QStringLiteral(
-                                "Remove selected signals…")) {
-                        if (menu) menu->close();
-                        return;
-                    }
-                    batchHideHandled = true;
-                    hide->trigger();
-                    menu->close();
-                });
-            openContextMenu(laneCenter("lane-reset"));
-            QCoreApplication::processEvents();
-            const auto hiddenState = scenario;
-            if (!batchHideHandled
-                || wave::findLane(scenario, "lane-reset")->visible
-                || wave::findLane(scenario, "lane-request")->visible
-                || wave::findLane(scenario, "lane-ack")->visible
-                || !canvas->selectedLaneIds().isEmpty()
-                || !undoAction->text().contains(
-                    QStringLiteral("Hide selected signals"))
-                || !showButton->text().contains(QStringLiteral("hidden"))) {
-                fail(QStringLiteral(
-                    "Batch Hide did not hide the selected signals as one discoverable command"));
-                return;
-            }
-
-            undoAction->trigger();
-            QCoreApplication::processEvents();
-            if (scenario != baseline
-                || canvas->selectedLaneIds() != expectedSelection
-                || !canvas->hasLaneHeaderSelection()
-                || !canvas->editTargetSummary().contains(
-                    QStringLiteral("3 signals"))
-                || !window.statusBar()->currentMessage().contains(
-                    QStringLiteral(
-                        "signal selection restored to 3 signals"))
-                || saveState->property("saveStateText").toString() != QStringLiteral("Saved")) {
-                fail(QStringLiteral(
-                    "Batch Hide Undo did not restore the exact signals and header selection"));
-                return;
-            }
-            redoAction->trigger();
-            QCoreApplication::processEvents();
-            if (scenario != hiddenState
-                || !canvas->selectedLaneIds().isEmpty()
-                || canvas->hasLaneHeaderSelection()
-                || !window.statusBar()->currentMessage().contains(
-                    QStringLiteral("edit target cleared"))) {
-                fail(QStringLiteral(
-                    "Batch Hide Redo did not clear the now-invalid header selection"));
-                return;
-            }
-            undoAction->trigger();
-            QCoreApplication::processEvents();
-            if (scenario != baseline
-                || canvas->selectedLaneIds() != expectedSelection
-                || !canvas->hasLaneHeaderSelection()) {
-                fail(QStringLiteral(
-                    "Batch Hide did not return to the exact cleanup baseline"));
-                return;
-            }
-
             const QStringList removalSelection{
                 QStringLiteral("lane-request"),
                 QStringLiteral("lane-ack"),
@@ -12426,8 +12202,6 @@ int main(int argc, char* argv[])
             auto* canvas = window.findChild<wave::WaveCanvas*>();
             auto* showButton = window.findChild<QToolButton*>(
                 QStringLiteral("CanvasShowHiddenLanesButton"));
-            auto* hideAction = window.findChild<QAction*>(
-                QStringLiteral("HideLaneAction"));
             auto* undoAction = window.findChild<QAction*>(QStringLiteral("UndoAction"));
             auto* redoAction = window.findChild<QAction*>(QStringLiteral("RedoAction"));
             auto* saveState = &window;
@@ -12443,7 +12217,7 @@ int main(int argc, char* argv[])
             const auto* initialGroup = wave::findLane(
                 window.project().scenarios.front(),
                 "group-handshake");
-            if (!canvas || !showButton || !hideAction || !undoAction || !redoAction
+            if (!canvas || !showButton || !undoAction || !redoAction
                 || !saveState || waveTargetLabel
                 || !initialGroup || initialGroup->visible
                 || !showButton->isVisible()
@@ -12762,9 +12536,6 @@ int main(int argc, char* argv[])
             QCoreApplication::processEvents();
             const auto selectedStatus = window.statusBar()->currentMessage();
             if (canvas->selectedLaneId() != QStringLiteral("group-handshake")
-                || !hideAction->isEnabled()
-                || !hideAction->text().contains(
-                    QStringLiteral("Hide selected group"))
                 || !selectedStatus.contains(QStringLiteral("Selected group Handshake signals"))
                 || !canvas->editTargetSummary().contains(
                     QStringLiteral("Target: group"))
@@ -12779,13 +12550,9 @@ int main(int argc, char* argv[])
                 fail(
                     QStringLiteral(
                         "Clicking a visible Group header did not select it with clear actions"
-                        " · lane=%1 · hideEnabled=%2 · hideText=%3 · status=%4"
-                        " · target=%5 · help=%6")
+                        " · lane=%1 · status=%2 · target=%3 · help=%4")
                         .arg(
                             canvas->selectedLaneId(),
-                            hideAction->isEnabled() ? QStringLiteral("yes")
-                                                    : QStringLiteral("no"),
-                            hideAction->text(),
                             selectedStatus,
                             canvas->editTargetSummary(),
                             canvas->editTargetToolTip()));
@@ -12867,61 +12634,15 @@ int main(int argc, char* argv[])
 
             groupY = laneCenter("group-handshake");
             bool contextMenuHandled = false;
-            bool propertiesDialogHandled = false;
-            QTimer::singleShot(
-                0,
-                &application,
-                [&application, &contextMenuHandled, &propertiesDialogHandled] {
-                    auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
-                    auto* action = menu
-                        ? menu->findChild<QAction*>(QStringLiteral("GroupPropertiesAction"))
-                        : nullptr;
-                    auto* toggle = menu
-                        ? menu->findChild<QAction*>(
-                              QStringLiteral("GroupCollapseExpandAction"))
-                        : nullptr;
-                    auto* hide = menu
-                        ? menu->findChild<QAction*>(
-                              QStringLiteral("HideLaneContextAction"))
-                        : nullptr;
-                    auto* duplicate = menu
-                        ? menu->findChild<QAction*>(
-                              QStringLiteral("DuplicateLaneContextAction"))
-                        : nullptr;
-                    if (!menu
-                         || menu->objectName() != QStringLiteral("LaneHeaderContextMenu")
-                         || !action
-                         || !toggle
-                         || toggle->text() != QStringLiteral("Collapse group")
-                         || action->text() != QStringLiteral("Group properties…")
-                        || !hide
-                        || hide->text() != QStringLiteral("Hide group")
-                        || duplicate) {
-                        if (menu) menu->close();
-                        return;
-                    }
-                    contextMenuHandled = true;
-                    QTimer::singleShot(
-                        0,
-                        &application,
-                        [&propertiesDialogHandled] {
-                            auto* dialog = qobject_cast<QDialog*>(
-                                QApplication::activeModalWidget());
-                            auto* name = dialog
-                                ? dialog->findChild<QLineEdit*>(
-                                      QStringLiteral("LanePropertiesNameEdit"))
-                                : nullptr;
-                            if (dialog
-                                && dialog->objectName() == QStringLiteral("LanePropertiesDialog")
-                                && name
-                                && name->text() == QStringLiteral("Handshake I/O")) {
-                                propertiesDialogHandled = true;
-                            }
-                            if (dialog) dialog->reject();
-                        });
-                    action->trigger();
-                    menu->close();
-                });
+            QTimer::singleShot(0, &application, [&contextMenuHandled] {
+                auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+                if (!menu) return;
+                auto* toggle = menu->findChild<QAction*>(QStringLiteral("GroupCollapseExpandAction"));
+                contextMenuHandled = toggle && toggle->isEnabled()
+                    && !menu->findChild<QAction*>(QStringLiteral("GroupPropertiesAction"))
+                    && !menu->findChild<QAction*>(QStringLiteral("HideLaneContextAction"));
+                menu->close();
+            });
             const QPoint contextPoint(80, groupY);
             QContextMenuEvent contextEvent(
                 QContextMenuEvent::Mouse,
@@ -12932,92 +12653,11 @@ int main(int argc, char* argv[])
             renamedGroup = wave::findLane(
                 window.project().scenarios.front(),
                 "group-handshake");
-            if (!contextMenuHandled || !propertiesDialogHandled
-                || !renamedGroup || renamedGroup->name != "Handshake I/O") {
-                fail(QStringLiteral("Group right-click did not expose a cancellable properties entry"));
+            if (!contextMenuHandled || !renamedGroup || renamedGroup->name != "Handshake I/O") {
+                fail(QStringLiteral("Unexpected actions in the group header menu"));
                 return;
             }
 
-            if (!canvas->setGroupCollapsed(
-                    QStringLiteral("group-handshake"),
-                    true)) {
-                fail(QStringLiteral(
-                    "The Group could not be collapsed before testing recoverable hide"));
-                return;
-            }
-            groupY = laneCenter("group-handshake");
-            bool groupHideHandled = false;
-            QTimer::singleShot(
-                0,
-                &application,
-                [&groupHideHandled] {
-                    auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
-                    auto* toggle = menu
-                        ? menu->findChild<QAction*>(
-                              QStringLiteral("GroupCollapseExpandAction"))
-                        : nullptr;
-                    auto* hide = menu
-                        ? menu->findChild<QAction*>(
-                              QStringLiteral("HideLaneContextAction"))
-                        : nullptr;
-                    if (!menu
-                        || menu->objectName() != QStringLiteral("LaneHeaderContextMenu")
-                        || !toggle
-                        || toggle->text() != QStringLiteral("Expand group")
-                        || !hide
-                        || hide->text() != QStringLiteral("Hide group")) {
-                        if (menu) menu->close();
-                        return;
-                    }
-                    groupHideHandled = true;
-                    hide->trigger();
-                    menu->close();
-                });
-            const QPoint hideContextPoint(80, groupY);
-            QContextMenuEvent hideContextEvent(
-                QContextMenuEvent::Mouse,
-                hideContextPoint,
-                canvas->viewport()->mapToGlobal(hideContextPoint));
-            QCoreApplication::sendEvent(canvas->viewport(), &hideContextEvent);
-            QCoreApplication::processEvents();
-            const auto* hiddenGroup = wave::findLane(
-                window.project().scenarios.front(),
-                "group-handshake");
-            const auto hiddenGroupMembersShown = std::all_of(
-                groupMemberIds.begin(),
-                groupMemberIds.end(),
-                [canvas](const std::string& laneId) {
-                    return canvas->isLaneDisplayed(QString::fromStdString(laneId));
-                });
-            if (!groupHideHandled || !hiddenGroup || hiddenGroup->visible
-                || canvas->isGroupCollapsed(QStringLiteral("group-handshake"))
-                || !hiddenGroupMembersShown
-                || !canvas->selectedLaneId().isEmpty()
-                || !showButton->isVisible()
-                || showButton->text() != QStringLiteral("Show 1 hidden item")
-                || !window.statusBar()->currentMessage().contains(
-                    QStringLiteral("Hidden group Handshake I/O"))
-                || !window.statusBar()->currentMessage().contains(
-                    QStringLiteral("Ctrl+Z"))
-                || !undoAction->text().contains(QStringLiteral("Hide group"))
-                || QApplication::activeModalWidget()) {
-                fail(QStringLiteral("Group right-click hide did not provide a one-step recoverable result"));
-                return;
-            }
-            undoAction->trigger();
-            QCoreApplication::processEvents();
-            const auto* groupAfterHideUndo = wave::findLane(
-                window.project().scenarios.front(),
-                "group-handshake");
-            if (!groupAfterHideUndo || !groupAfterHideUndo->visible
-                || showButton->isVisible()
-                || !window.statusBar()->currentMessage().contains(
-                    QStringLiteral("Undid Hide group"))
-                || !window.statusBar()->currentMessage().contains(
-                    QStringLiteral("Ctrl+Y"))) {
-                fail(QStringLiteral("Group hide Undo did not restore the visible group"));
-                return;
-            }
             const auto orderBeforeMove = laneOrder();
             groupY = laneCenter("group-handshake");
             const auto acknowledgeTop = laneScreenTop("lane-ack");
@@ -16771,155 +16411,25 @@ int main(int argc, char* argv[])
                 return menuHandled && dialogHandled;
             };
 
-            const auto busWidthBeforeEdit = quickBus.width;
-            if (!editFromContext(quickBus.id, [](QDialog* dialog) {
-                    auto* width = dialog->findChild<QSpinBox*>(
-                        QStringLiteral("BusWidthSpin"));
-                    if (dialog->objectName() != QStringLiteral("QuickLaneParametersDialog")
-                        || !width) {
-                        return false;
-                    }
-                    width->setValue(16);
-                    return true;
-                })) {
-                fail(QStringLiteral("Bus right-click parameter editor did not open"));
-                return;
-            }
-            const auto* editedBus = wave::findLane(
-                window.project().scenarios.front(), quickBus.id);
-            if (!editedBus
-                || editedBus->width != 16
-                || !window.statusBar()->currentMessage().contains(
-                    QStringLiteral("width 16"))
-                || !window.statusBar()->currentMessage().contains(
-                    QStringLiteral("Ctrl+Z"))) {
-                fail(QStringLiteral("Bus right-click parameters lacked exact result feedback"));
-                return;
-            }
-            if (!editFromContext(quickBus.id, [](QDialog* dialog) {
-                    const auto* width = dialog->findChild<QSpinBox*>(
-                        QStringLiteral("BusWidthSpin"));
-                    return dialog->objectName()
-                               == QStringLiteral("QuickLaneParametersDialog")
-                        && width
-                        && width->value() == 16;
-                })) {
-                fail(QStringLiteral("Unchanged Bus parameters could not be confirmed"));
-                return;
-            }
-            const auto unchangedBusMessage = window.statusBar()->currentMessage();
-            editedBus = wave::findLane(window.project().scenarios.front(), quickBus.id);
-            if (!editedBus
-                || editedBus->width != 16
-                || !unchangedBusMessage.contains(
-                    QStringLiteral("no properties changed"))
-                || unchangedBusMessage.contains(QStringLiteral("Ctrl+Z"))) {
-                fail(QStringLiteral("Unchanged Bus parameters produced misleading feedback"));
-                return;
-            }
-            undoAction->trigger();
-            QCoreApplication::processEvents();
-            editedBus = wave::findLane(window.project().scenarios.front(), quickBus.id);
-            if (!editedBus || editedBus->width != busWidthBeforeEdit) {
-                fail(QStringLiteral("Unchanged Bus parameters inserted an empty Undo entry"));
-                return;
-            }
-            redoAction->trigger();
-            QCoreApplication::processEvents();
-            editedBus = wave::findLane(window.project().scenarios.front(), quickBus.id);
-            if (!editedBus || editedBus->width != 16) {
-                fail(QStringLiteral("Unchanged Bus parameters damaged the real Redo entry"));
-                return;
-            }
-
-            if (!editFromContext(quickBit.id, [](QDialog* dialog) {
-                    auto* height = dialog->findChild<QSpinBox*>(
-                        QStringLiteral("LaneHeightSpin"));
-                    if (dialog->objectName() != QStringLiteral("QuickLaneParametersDialog")
-                        || !height) {
-                        return false;
-                    }
-                    height->setValue(64);
-                    return true;
-                })) {
-                fail(QStringLiteral("Bit right-click parameter editor did not open"));
-                return;
-            }
-            renamedBit = wave::findLane(window.project().scenarios.front(), quickBit.id);
-            if (!renamedBit
-                || renamedBit->height != 64
-                || !window.statusBar()->currentMessage().contains(
-                    QStringLiteral("height 64"))
-                || !window.statusBar()->currentMessage().contains(
-                    QStringLiteral("Ctrl+Z"))) {
-                fail(QStringLiteral("Bit right-click parameters lacked exact result feedback"));
-                return;
-            }
-
-            bool invalidBitColorRetained = false;
-            if (!editFromContext(
-                    quickBit.id,
-                    [&application, &invalidBitColorRetained](QDialog* dialog) {
-                        auto* color = dialog->findChild<QLineEdit*>(
-                            QStringLiteral("LaneColorEdit"));
-                        if (!color
-                            || dialog->objectName()
-                                != QStringLiteral("QuickLaneParametersDialog")) {
-                            return false;
-                        }
-                        color->setText(QStringLiteral("not-a-color"));
-                        QTimer::singleShot(
-                            0,
-                            &application,
-                            [dialog, &invalidBitColorRetained] {
-                                auto* active = QApplication::activeModalWidget();
-                                if (auto* warning = qobject_cast<QMessageBox*>(active)) {
-                                    warning->accept();
-                                    return;
-                                }
-                                auto* color = dialog->findChild<QLineEdit*>(
-                                    QStringLiteral("LaneColorEdit"));
-                                auto* height = dialog->findChild<QSpinBox*>(
-                                    QStringLiteral("LaneHeightSpin"));
-                                auto* error = dialog->findChild<QLabel*>(
-                                    QStringLiteral("QuickLaneParameterError"));
-                                auto* buttons = dialog->findChild<QDialogButtonBox*>();
-                                auto* ok = buttons
-                                    ? buttons->button(QDialogButtonBox::Ok)
-                                    : nullptr;
-                                if (active != dialog
-                                    || !color
-                                    || !height
-                                    || !error
-                                    || !ok
-                                    || !error->isVisible()
-                                    || !error->text().contains(QStringLiteral("valid HTML color"))
-                                    || color->text() != QStringLiteral("not-a-color")
-                                    || !color->hasFocus()
-                                    || height->value() != 64) {
-                                    dialog->reject();
-                                    return;
-                                }
-                                invalidBitColorRetained = true;
-                                color->setText(QStringLiteral("#123456"));
-                                ok->click();
-                            });
-                        return true;
-                    })) {
-                fail(QStringLiteral("Invalid Bit color editor did not open"));
-                return;
-            }
-            renamedBit = wave::findLane(window.project().scenarios.front(), quickBit.id);
-            if (!invalidBitColorRetained
-                || !renamedBit
-                || renamedBit->color != "#123456"
-                || renamedBit->height != 64
-                || !window.statusBar()->currentMessage().contains(
-                    QStringLiteral("color #123456"))
-                || !window.statusBar()->currentMessage().contains(
-                    QStringLiteral("Ctrl+Z"))) {
-                fail(QStringLiteral("Invalid Bit color was not recoverable in place"));
-                return;
+            for (const auto& id : {quickBit.id, quickBus.id}) {
+                canvas->revealLocation(QString::fromStdString(id), 0);
+                QCoreApplication::processEvents();
+                const QPoint point(80, laneCenter(id));
+                bool foundMenu = false;
+                QTimer::singleShot(0, &application, [&foundMenu] {
+                    auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+                    if (!menu) return;
+                    foundMenu = menu->findChild<QAction*>(QStringLiteral("DuplicateLaneContextAction"))
+                        && !menu->findChild<QAction*>(QStringLiteral("QuickLaneParametersAction"))
+                        && !menu->findChild<QAction*>(QStringLiteral("HideLaneContextAction"));
+                    menu->close();
+                });
+                QContextMenuEvent event(QContextMenuEvent::Mouse, point, canvas->viewport()->mapToGlobal(point));
+                QCoreApplication::sendEvent(canvas->viewport(), &event);
+                if (!foundMenu) {
+                    fail(QStringLiteral("Unexpected actions in the signal header menu"));
+                    return;
+                }
             }
 
             const auto* clockBeforeEdit = wave::findClock(
@@ -34694,8 +34204,16 @@ int main(int argc, char* argv[])
             350,
             &application,
             [&application, &window, editMenuScreenshotPath] {
-                auto* popup = QApplication::activePopupWidget();
-                if (!popup || !popup->grab().save(editMenuScreenshotPath)) {
+                auto* popup = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+                const auto actions = popup ? popup->actions() : QList<QAction*>{};
+                const auto removedAction = std::any_of(actions.cbegin(), actions.cend(), [](const QAction* action) {
+                    const auto label = action->text().remove(QLatin1Char('&'));
+                    return label.startsWith(QStringLiteral("Add lane"))
+                        || label.startsWith(QStringLiteral("Lane / group properties"))
+                        || label.startsWith(QStringLiteral("Hide selected"))
+                        || action->objectName() == QStringLiteral("HideLaneAction");
+                });
+                if (!popup || actions.isEmpty() || removedAction || !popup->grab().save(editMenuScreenshotPath)) {
                     qCritical().noquote()
                         << "Cannot capture Edit menu:"
                         << editMenuScreenshotPath;
@@ -34707,316 +34225,6 @@ int main(int argc, char* argv[])
                 popup->close();
                 window.hide();
                 application.exit(0);
-            });
-    } else if (!laneDialogScreenshotPath.isEmpty()) {
-        struct LaneDialogSmokeState {
-            QDialog* dialog{};
-            QLineEdit* name{};
-            QComboBox* kind{};
-            QLineEdit* width{};
-            QCheckBox* signedValue{};
-            QComboBox* radix{};
-            QLineEdit* enumMap{};
-            QComboBox* clock{};
-            QComboBox* group{};
-            QLineEdit* color{};
-            QSpinBox* height{};
-            QCheckBox* visible{};
-            QLabel* error{};
-            wave::MainWindow* saveState{};
-            QAction* undoAction{};
-            QAbstractButton* ok{};
-            wave::Lane originalLane;
-            QString originalName;
-            QString originalWidth;
-            QString originalEnumMap;
-            QString originalColor;
-            int originalKindIndex{-1};
-            int originalRadixIndex{-1};
-            int originalClockIndex{-1};
-            int originalGroupIndex{-1};
-            int originalHeight{};
-            bool originalSigned{};
-            bool originalVisible{};
-            int stage{};
-        };
-        const auto state = std::make_shared<LaneDialogSmokeState>();
-        QTimer::singleShot(0, &window, [&window] {
-            window.openLanePropertiesPreview(QStringLiteral("lane-data"));
-        });
-        QTimer::singleShot(
-            350,
-            &application,
-            [&application, &window, laneDialogScreenshotPath, state] {
-                state->dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
-                state->name = state->dialog
-                    ? state->dialog->findChild<QLineEdit*>(
-                          QStringLiteral("LanePropertiesNameEdit"))
-                    : nullptr;
-                state->kind = state->dialog
-                    ? state->dialog->findChild<QComboBox*>(
-                          QStringLiteral("LanePropertiesKindCombo"))
-                    : nullptr;
-                state->width = state->dialog
-                    ? state->dialog->findChild<QLineEdit*>(
-                          QStringLiteral("LanePropertiesWidthEdit"))
-                    : nullptr;
-                state->signedValue = state->dialog
-                    ? state->dialog->findChild<QCheckBox*>(
-                          QStringLiteral("LanePropertiesSignedCheck"))
-                    : nullptr;
-                state->radix = state->dialog
-                    ? state->dialog->findChild<QComboBox*>(
-                          QStringLiteral("LanePropertiesRadixCombo"))
-                    : nullptr;
-                state->enumMap = state->dialog
-                    ? state->dialog->findChild<QLineEdit*>(
-                          QStringLiteral("LanePropertiesEnumMapEdit"))
-                    : nullptr;
-                state->clock = state->dialog
-                    ? state->dialog->findChild<QComboBox*>(
-                          QStringLiteral("LanePropertiesClockCombo"))
-                    : nullptr;
-                state->group = state->dialog
-                    ? state->dialog->findChild<QComboBox*>(
-                          QStringLiteral("LanePropertiesGroupCombo"))
-                    : nullptr;
-                state->color = state->dialog
-                    ? state->dialog->findChild<QLineEdit*>(
-                          QStringLiteral("LanePropertiesColorEdit"))
-                    : nullptr;
-                state->height = state->dialog
-                    ? state->dialog->findChild<QSpinBox*>(
-                          QStringLiteral("LanePropertiesHeightSpin"))
-                    : nullptr;
-                state->visible = state->dialog
-                    ? state->dialog->findChild<QCheckBox*>(
-                          QStringLiteral("LanePropertiesVisibleCheck"))
-                    : nullptr;
-                state->error = state->dialog
-                    ? state->dialog->findChild<QLabel*>(
-                          QStringLiteral("LanePropertiesError"))
-                    : nullptr;
-                state->saveState = &window;
-                state->undoAction = window.findChild<QAction*>(
-                    QStringLiteral("UndoAction"));
-                const auto* buttons = state->dialog
-                    ? state->dialog->findChild<QDialogButtonBox*>()
-                    : nullptr;
-                state->ok = buttons ? buttons->button(QDialogButtonBox::Ok) : nullptr;
-                const auto* original = !window.project().scenarios.empty()
-                    ? wave::findLane(
-                          window.project().scenarios.front(),
-                          "lane-data")
-                    : nullptr;
-                const auto fail = [&application, &window](const QString& message) {
-                    qCritical().noquote() << message;
-                    if (auto* modal = QApplication::activeModalWidget()) modal->close();
-                    window.hide();
-                    application.exit(4);
-                };
-                if (!state->dialog
-                    || state->dialog->objectName() != QStringLiteral("LanePropertiesDialog")
-                    || !state->name
-                    || !state->kind
-                    || !state->width
-                    || !state->signedValue
-                    || !state->radix
-                    || !state->enumMap
-                    || !state->clock
-                    || !state->group
-                    || !state->color
-                    || !state->height
-                    || !state->visible
-                    || !state->error
-                    || !state->saveState
-                    || !state->undoAction
-                    || !state->ok
-                    || !original
-                    || state->saveState->property("saveStateText").toString() != QStringLiteral("Saved")
-                    || state->undoAction->isEnabled()) {
-                    fail(QStringLiteral("Lane properties smoke did not start from a saved, editable dialog"));
-                    return;
-                }
-
-                state->originalLane = *original;
-                state->originalName = state->name->text();
-                state->originalKindIndex = state->kind->currentIndex();
-                state->originalWidth = state->width->text();
-                state->originalSigned = state->signedValue->isChecked();
-                state->originalRadixIndex = state->radix->currentIndex();
-                state->originalEnumMap = state->enumMap->text();
-                state->originalClockIndex = state->clock->currentIndex();
-                state->originalGroupIndex = state->group->currentIndex();
-                state->originalColor = state->color->text();
-                state->originalHeight = state->height->value();
-                state->originalVisible = state->visible->isChecked();
-
-                const auto runner = std::make_shared<std::function<void()>>();
-                *runner = [
-                              &application,
-                              &window,
-                              laneDialogScreenshotPath,
-                              state,
-                              runner,
-                              fail] {
-                    const auto submitAndCheckNext = [&application, state, runner] {
-                        QTimer::singleShot(0, &application, [runner] {
-                            (*runner)();
-                        });
-                        state->ok->click();
-                    };
-                    const auto dialogStillOpen = [state] {
-                        return QApplication::activeModalWidget() == state->dialog
-                            && state->dialog->isVisible();
-                    };
-                    if (state->stage < 6 && !dialogStillOpen()) {
-                        fail(QStringLiteral("Invalid lane properties closed the editor or opened a warning dialog"));
-                        return;
-                    }
-
-                    if (state->stage == 0) {
-                        if (!state->error->isVisible()
-                            || !state->error->text().contains(
-                                QStringLiteral("cannot be empty"),
-                                Qt::CaseInsensitive)
-                            || QApplication::focusWidget() != state->name
-                            || state->kind->currentIndex() != state->originalKindIndex
-                            || state->color->text() != state->originalColor) {
-                            fail(QStringLiteral("Invalid lane name was not corrected inline with the draft retained"));
-                            return;
-                        }
-                        state->name->setText(QStringLiteral("REQ"));
-                        state->stage = 1;
-                        submitAndCheckNext();
-                        return;
-                    }
-                    if (state->stage == 1) {
-                        if (!state->error->isVisible()
-                            || !state->error->text().contains(
-                                QStringLiteral("already uses this name"),
-                                Qt::CaseInsensitive)
-                            || QApplication::focusWidget() != state->name
-                            || state->name->text() != QStringLiteral("REQ")
-                            || state->kind->currentIndex() != state->originalKindIndex
-                            || state->color->text() != state->originalColor) {
-                            fail(QStringLiteral("Duplicate lane name was not rejected inline with the draft retained"));
-                            return;
-                        }
-                        state->name->setText(state->originalName);
-                        state->kind->setCurrentIndex(state->kind->findData(
-                            static_cast<int>(wave::LaneKind::Bus)));
-                        state->width->setText(QStringLiteral("0"));
-                        state->stage = 2;
-                        submitAndCheckNext();
-                        return;
-                    }
-                    if (state->stage == 2) {
-                        if (!state->error->isVisible()
-                            || !state->error->text().contains(
-                                QStringLiteral("Width must"),
-                                Qt::CaseInsensitive)
-                            || QApplication::focusWidget() != state->width
-                            || state->name->text() != state->originalName) {
-                            fail(QStringLiteral("Invalid lane width was not corrected inline with the draft retained"));
-                            return;
-                        }
-                        state->kind->setCurrentIndex(state->kind->findData(
-                            static_cast<int>(wave::LaneKind::Enum)));
-                        state->width->setText(QStringLiteral("8"));
-                        state->enumMap->setText(QStringLiteral("BROKEN"));
-                        state->stage = 3;
-                        submitAndCheckNext();
-                        return;
-                    }
-                    if (state->stage == 3) {
-                        if (!state->error->isVisible()
-                            || !state->error->text().contains(
-                                QStringLiteral("NAME=VALUE"),
-                                Qt::CaseInsensitive)
-                            || QApplication::focusWidget() != state->enumMap
-                            || state->width->text() != QStringLiteral("8")) {
-                            fail(QStringLiteral("Invalid Enum map was not corrected inline with the draft retained"));
-                            return;
-                        }
-                        state->name->setText(state->originalName);
-                        state->kind->setCurrentIndex(state->originalKindIndex);
-                        state->width->setText(state->originalWidth);
-                        state->signedValue->setChecked(state->originalSigned);
-                        state->radix->setCurrentIndex(state->originalRadixIndex);
-                        state->enumMap->setText(state->originalEnumMap);
-                        state->clock->setCurrentIndex(state->originalClockIndex);
-                        state->group->setCurrentIndex(state->originalGroupIndex);
-                        state->color->setText(QStringLiteral("not-a-color"));
-                        state->height->setValue(state->originalHeight);
-                        state->visible->setChecked(state->originalVisible);
-                        state->stage = 4;
-                        submitAndCheckNext();
-                        return;
-                    }
-                    if (state->stage == 4) {
-                        if (!state->error->isVisible()
-                            || !state->error->text().contains(
-                                QStringLiteral("valid Qt color"),
-                                Qt::CaseInsensitive)
-                            || QApplication::focusWidget() != state->color
-                            || state->name->text() != state->originalName
-                            || state->kind->currentIndex() != state->originalKindIndex) {
-                            fail(QStringLiteral("Invalid lane color was not corrected inline with the draft retained"));
-                            return;
-                        }
-                        state->color->setText(state->originalColor);
-                        state->width->setText(QStringLiteral("4"));
-                        state->stage = 5;
-                        submitAndCheckNext();
-                        return;
-                    }
-                    if (state->stage == 5) {
-                        if (!state->error->isVisible()
-                            || !state->error->text().contains(
-                                QStringLiteral("cannot be applied"),
-                                Qt::CaseInsensitive)
-                            || !state->error->text().contains(
-                                QStringLiteral("exceeds the lane width"),
-                                Qt::CaseInsensitive)
-                            || QApplication::focusWidget() != state->width
-                            || state->name->text() != state->originalName
-                            || state->kind->currentIndex() != state->originalKindIndex
-                            || state->color->text() != state->originalColor
-                            || !state->dialog->grab().save(laneDialogScreenshotPath)) {
-                            fail(QStringLiteral("Incompatible lane width was not rejected inline with the draft retained"));
-                            return;
-                        }
-                        state->width->setText(state->originalWidth);
-                        state->stage = 6;
-                        submitAndCheckNext();
-                        return;
-                    }
-                    const auto* lane = !window.project().scenarios.empty()
-                        ? wave::findLane(
-                              window.project().scenarios.front(),
-                              "lane-data")
-                        : nullptr;
-                    if (QApplication::activeModalWidget()
-                        || !lane
-                        || *lane != state->originalLane
-                        || state->saveState->property("saveStateText").toString() != QStringLiteral("Saved")
-                        || state->undoAction->isEnabled()
-                        || !window.statusBar()->currentMessage().contains(
-                            QStringLiteral("No properties changed for data[7:0]"))) {
-                        fail(QStringLiteral("Unchanged lane properties created an edit or lacked clear feedback"));
-                        return;
-                    }
-                    window.hide();
-                    application.exit(0);
-                };
-
-                state->name->setText(QStringLiteral(" "));
-                state->stage = 0;
-                QTimer::singleShot(0, &application, [runner] {
-                    (*runner)();
-                });
-                state->ok->click();
             });
     } else if (simulationControlsSmoke || simulationStopSmoke) {
         auto* watchdog = new QTimer(&application);

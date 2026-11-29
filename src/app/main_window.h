@@ -86,7 +86,6 @@ public:
     void requestCompareMode();
     void revealLocation(const QString& laneId, Tick tick);
     void revealMarker(const QString& markerId);
-    void openLanePropertiesPreview(const QString& laneId);
     void openEditMenuPreview();
     Q_INVOKABLE bool canRevealSourceObject(
         const QString& semanticId,
@@ -138,11 +137,9 @@ private slots:
     void markEdited();
     void updateSelection(const QString& laneId, qint64 tick);
     void updateCommandActions();
-    void addLane();
     void showHiddenLanes();
     void showHiddenLane(const QString& laneId);
     void addGroup();
-    void editSelectedLane();
     void removeSelectedLane();
     void moveSelectedLaneUp();
     void moveSelectedLaneDown();
@@ -315,9 +312,6 @@ private:
     void duplicateSelectedLane();
     void duplicateLaneById(const QString& laneId);
     void duplicateLanesById(const QStringList& laneIds);
-    void hideSelectedLane();
-    void hideLaneById(const QString& laneId);
-    void hideLanesById(const QStringList& laneIds);
     void renameLaneById(const QString& laneId);
     void removeLaneById(const QString& laneId);
     void removeLanesById(const QStringList& laneIds);
@@ -326,7 +320,7 @@ private:
     void createGroupWithLane(const QString& laneId);
     void createGroupWithLanes(const QStringList& laneIds);
     void showLaneContextMenu(const QString& laneId, const QPoint& globalPosition);
-    void editLaneKeyParameters(const QString& laneId);
+    void editClockForLane(const QString& laneId);
     void moveSelectedLaneBy(int offset);
     [[nodiscard]] std::optional<std::size_t>
     batchLaneStepInsertionSlot(
@@ -336,7 +330,6 @@ private:
     void updateLaneOrderActions();
     void updateWaveContext();
     void updateSegmentActions();
-    void editLaneById(const QString& laneId);
     void invalidateCompareResult();
     void invalidateSimulationCheckResult();
     void addSimulationCheck(SimulationCheckKind kind);
@@ -486,7 +479,6 @@ private:
     QAction* moveScenarioLaterAction_{nullptr};
     QAction* cutRangeAction_{nullptr};
     QAction* duplicateLaneAction_{nullptr};
-    QAction* hideLaneAction_{nullptr};
     QAction* removeLaneAction_{nullptr};
     QAction* moveLaneUpAction_{nullptr};
     QAction* moveLaneDownAction_{nullptr};

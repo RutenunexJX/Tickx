@@ -22639,8 +22639,8 @@ void WaveCanvas::drawAddLaneRow(QPainter& painter)
             QRect(headerWidth_ + 24, buttonsTop - 40, waveViewportWidth() - 48, 24),
             Qt::AlignCenter,
             hiddenCount == 0
-                ? tr("Add a lane, then click or drag its waveform to edit.")
-                : tr("Restore hidden items below or add another lane."));
+                ? tr("Add a clock, bit or bus, then click or drag its waveform to edit.")
+                : tr("Restore hidden items or add a clock, bit or bus."));
         return;
     }
 

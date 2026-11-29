@@ -118,9 +118,8 @@ Lane 的 `kind` 为 `clock`、`bit`、`bus`、`enum`、`transaction`、`event` �
 `clockDomainId`、`color`、`height`、`visible`、`groupId` 和 `segments`。
 
 `group` lane 是稳定 ID 容器，不包含 Segment 或 Event。普通 lane 的 `groupId` 必须
-引用同一 Scenario 中 `kind=group` 的 lane；group 改名不改变成员关系。桌面属性编辑
-保留 lane ID，并在提交前验证现有 Segment/Event、clock domain 和 group 引用，因此
-不兼容的类型或位宽变更不会部分写入工程。
+引用同一 Scenario 中 `kind=group` 的 lane。成员通过稳定 ID 引用分组，重命名会保留成员关系。
+桌面读取工程中的显示属性，并为 `visible=false` 的信号或分组提供恢复入口。
 
 桌面端的 Group 展开/折叠是逐 Scenario 的会话视图状态，不是 `Lane.visible` 或 schema 字段。
 折叠不会进入工程 JSON、内容哈希、Undo、Saved 或 autosave；成员的 `visible` 与 `groupId`

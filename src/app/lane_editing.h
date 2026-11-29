@@ -40,8 +40,6 @@ std::string uniqueLaneName(const Scenario& scenario, std::string_view base);
 std::string randomReadableLaneColor(const Scenario& scenario, std::string_view excludedColor = {});
 std::optional<Tick> parseTimeText(QString text, const TimeBase& timeBase,
     const ClockDomain* clock, std::optional<std::int64_t>& cycle, QString& error);
-std::optional<Lane> promptLaneProperties(QWidget* parent, const Project& project,
-    Scenario& scenario, const Lane& initial, bool lockKind);
 std::optional<ClockDomain> promptClockParameters(QWidget* parent, const Project& project,
     const ClockDomain& clock);
 Project makeBlankWaveProject();

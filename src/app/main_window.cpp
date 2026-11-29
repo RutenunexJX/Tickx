@@ -18,7 +18,6 @@
 #include "trace_signal_browser.h"
 #include "wave_canvas.h"
 #include "waveform_theme.h"
-#include "signal_style.h"
 #include "quick_waveform.h"
 
 #include <QAction>
@@ -3838,11 +3837,6 @@ void MainWindow::revealMarker(const QString& markerId)
     canvas_->revealMarker(markerId);
 }
 
-void MainWindow::openLanePropertiesPreview(const QString& laneId)
-{
-    editLaneById(laneId);
-}
-
 void MainWindow::openEditMenuPreview()
 {
     if (editMenu_) {
@@ -5322,51 +5316,6 @@ void MainWindow::showHiddenLane(const QString& laneId)
         8'000);
 }
 
-void MainWindow::addLane()
-{
-    if (!commitPendingEdits()) return;
-    auto* scenario = activeScenario();
-    if (!scenario) return;
-    Lane lane;
-    lane.id = makeStableId("lane");
-    lane.name = "signal";
-    lane.kind = LaneKind::Bit;
-    lane.color = randomReadableLaneColor(*scenario);
-    const auto replacement = promptLaneProperties(
-        this,
-        project_,
-        *scenario,
-        lane,
-        false);
-    if (!replacement) return;
-    if (replacement->kind == LaneKind::Clock
-        && replacement->clockDomainId.empty()) {
-        ui::MessageBox::warning(
-            this,
-            tr("Invalid lane"),
-            tr("A clock lane must reference a clock domain."));
-        return;
-    }
-    try {
-        commandStack_.execute(std::make_unique<AddLaneCommand>(
-            *scenario,
-            *replacement));
-    } catch (const std::exception& exception) {
-        ui::MessageBox::warning(
-            this,
-            tr("Cannot add lane"),
-            QString::fromUtf8(exception.what()));
-        return;
-    }
-    canvas_->refreshModel();
-    markEdited();
-    canvas_->revealLocation(
-        QString::fromStdString(replacement->id),
-        canvas_->cursorTick());
-    selectLaneItem(signalTree_, QString::fromStdString(replacement->id));
-    selectLaneItem(groupTree_, QString::fromStdString(replacement->id));
-}
-
 void MainWindow::addQuickLane(const LaneKind kind)
 {
     if (!commitPendingEdits()) return;
@@ -5601,11 +5550,6 @@ void MainWindow::addGroup()
         tr("Created empty group %1 · drag signals onto its header or use Move to group · Ctrl+Z to undo")
             .arg(QString::fromStdString(group.name)),
         8'000);
-}
-
-void MainWindow::editSelectedLane()
-{
-    editLaneById(selectedLaneIdForEditing());
 }
 
 void MainWindow::duplicateSelectedLane()
@@ -5853,158 +5797,6 @@ void MainWindow::duplicateLanesById(const QStringList& laneIds)
     result.append(
         tr(" · Event, Relation, and Trace links not copied · one Undo step · Ctrl+Z to undo"));
     statusBar()->showMessage(result, 9'000);
-}
-
-void MainWindow::hideSelectedLane()
-{
-    if (canvas_ && canvas_->hasLaneHeaderSelection()) {
-        const auto laneIds = canvas_->selectedLaneIds();
-        if (laneIds.size() > 1) {
-            hideLanesById(laneIds);
-            return;
-        }
-    }
-    hideLaneById(selectedLaneIdForEditing());
-}
-
-void MainWindow::hideLaneById(const QString& laneId)
-{
-    if (!canvas_ || laneId.isEmpty()) return;
-    if (canvas_->hasExplicitRangeSelection()) {
-        statusBar()->showMessage(
-            tr("Esc clears the selected range before hiding a whole item"),
-            5'000);
-        return;
-    }
-    if (!commitPendingEdits()) return;
-
-    auto* scenario = activeScenario();
-    const auto* lane = scenario ? findLane(*scenario, laneId.toStdString()) : nullptr;
-    if (!lane) return;
-    const auto laneName = QString::fromStdString(lane->name);
-    const auto hidingGroup = lane->kind == LaneKind::Group;
-    if (!lane->visible) {
-        statusBar()->showMessage(
-            hidingGroup
-                ? tr("Group %1 is already hidden").arg(laneName)
-                : tr("Signal %1 is already hidden").arg(laneName),
-            3'000);
-        updateCommandActions();
-        return;
-    }
-
-    try {
-        if (!commandStack_.execute(std::make_unique<HideLaneCommand>(
-                *scenario,
-                lane->id))) {
-            statusBar()->showMessage(
-                hidingGroup
-                    ? tr("Group %1 is already hidden").arg(laneName)
-                    : tr("Signal %1 is already hidden").arg(laneName),
-                3'000);
-            updateCommandActions();
-            return;
-        }
-    } catch (const std::exception& exception) {
-        ui::MessageBox::warning(
-            this,
-            tr("Cannot hide item"),
-            QString::fromUtf8(exception.what()));
-        return;
-    }
-
-    canvas_->refreshModel();
-    updateSelection(QString{}, canvas_->cursorTick());
-    markEdited();
-    const auto hiddenCount = static_cast<std::size_t>(std::count_if(
-        scenario->lanes.begin(),
-        scenario->lanes.end(),
-        [](const Lane& candidate) { return !candidate.visible; }));
-    const auto restoreLabel = hiddenCount == 1
-        ? tr("Show 1 hidden item")
-        : tr("Show %1 hidden items").arg(static_cast<qulonglong>(hiddenCount));
-    statusBar()->showMessage(
-        tr("Hidden %1 %2 · %3 at the bottom or in Edit restores hidden items · Ctrl+Z to undo")
-            .arg(hidingGroup ? tr("group") : tr("signal"), laneName, restoreLabel),
-        8'000);
-}
-
-void MainWindow::hideLanesById(const QStringList& laneIds)
-{
-    if (!canvas_ || laneIds.size() < 2) {
-        if (laneIds.size() == 1) hideLaneById(laneIds.front());
-        return;
-    }
-    if (canvas_->hasExplicitRangeSelection()) {
-        statusBar()->showMessage(
-            tr("Esc clears the selected range before hiding whole signals"),
-            5'000);
-        return;
-    }
-    if (!commitPendingEdits()) return;
-
-    auto* scenario = activeScenario();
-    if (!scenario) return;
-    std::vector<std::string> orderedIds;
-    orderedIds.reserve(static_cast<std::size_t>(laneIds.size()));
-    for (const auto& lane : scenario->lanes) {
-        const auto candidateId = QString::fromStdString(lane.id);
-        if (lane.kind != LaneKind::Group
-            && lane.visible
-            && laneIds.contains(candidateId)
-            && std::find(orderedIds.begin(), orderedIds.end(), lane.id)
-                == orderedIds.end()) {
-            orderedIds.push_back(lane.id);
-        }
-    }
-    if (orderedIds.size() != static_cast<std::size_t>(laneIds.size())) {
-        statusBar()->showMessage(
-            tr("The selected signals changed before they could be hidden"),
-            5'000);
-        return;
-    }
-
-    const auto beforeStateId = commandStack_.stateId();
-    canvas_->beginCommandSelectionTransition(beforeStateId);
-    try {
-        if (!commandStack_.execute(std::make_unique<HideLanesCommand>(
-                *scenario,
-                orderedIds))) {
-            canvas_->cancelCommandSelectionTransition();
-            statusBar()->showMessage(
-                tr("The selected signals are already hidden"),
-                3'000);
-            updateCommandActions();
-            return;
-        }
-    } catch (const std::exception& exception) {
-        canvas_->cancelCommandSelectionTransition();
-        ui::MessageBox::warning(
-            this,
-            tr("Cannot hide selected signals"),
-            QString::fromUtf8(exception.what()));
-        return;
-    }
-
-    canvas_->refreshModel();
-    updateSelection({}, canvas_->cursorTick());
-    canvas_->finishCommandSelectionTransition(commandStack_.stateId());
-    markEdited();
-    const auto hiddenCount = static_cast<std::size_t>(std::count_if(
-        scenario->lanes.begin(),
-        scenario->lanes.end(),
-        [](const Lane& lane) {
-            return !lane.visible;
-        }));
-    const auto restoreLabel = hiddenCount == 1
-        ? tr("Show 1 hidden item")
-        : tr("Show %1 hidden items").arg(
-            static_cast<qulonglong>(hiddenCount));
-    statusBar()->showMessage(
-        tr("Hidden %1 selected signals · %2 at the bottom or in Edit restores hidden items · Ctrl+Z to undo")
-            .arg(static_cast<qulonglong>(orderedIds.size()))
-            .arg(restoreLabel),
-        8'000);
 }
 
 void MainWindow::renameLaneById(const QString& laneId)
@@ -6405,20 +6197,6 @@ void MainWindow::showLaneContextMenu(
         connect(toggle, &QAction::triggered, this, [this, laneId, collapsed] {
             canvas_->setGroupCollapsed(laneId, !collapsed);
         });
-        menu.addSeparator();
-        auto* properties = menu.addAction(tr("Group properties…"));
-        properties->setObjectName(QStringLiteral("GroupPropertiesAction"));
-        connect(properties, &QAction::triggered, this, [this, laneId] {
-            editLaneById(laneId);
-        });
-        menu.addSeparator();
-        auto* hide = menu.addAction(tr("Hide group"));
-        hide->setObjectName(QStringLiteral("HideLaneContextAction"));
-        hide->setToolTip(
-            tr("Hide this group; Show hidden items restores it"));
-        connect(hide, &QAction::triggered, this, [this, laneId] {
-            hideLaneById(laneId);
-        });
         menu.exec(globalPosition);
         return;
     }
@@ -6472,24 +6250,14 @@ void MainWindow::showLaneContextMenu(
         menu.addSeparator();
     }
 
-    const auto label = lane->kind == LaneKind::Clock
-        ? tr("Clock frequency / period...")
-        : lane->kind == LaneKind::Bus
-            ? tr("Bus display parameters...")
-            : lane->kind == LaneKind::Bit
-                ? tr("Bit display parameters...")
-                : tr("Signal display parameters...");
-    auto* parameters = menu.addAction(label);
-    parameters->setObjectName(QStringLiteral("QuickLaneParametersAction"));
-    parameters->setEnabled(!batchSelection);
-    if (batchSelection) {
-        parameters->setToolTip(
-            tr("Display parameters require one signal; click a name without Ctrl/Shift"));
+    if (lane->kind == LaneKind::Clock && !batchSelection) {
+        auto* parameters = menu.addAction(tr("Clock frequency / period..."));
+        parameters->setObjectName(QStringLiteral("QuickLaneParametersAction"));
+        connect(parameters, &QAction::triggered, this, [this, laneId] {
+            editClockForLane(laneId);
+        });
+        menu.addSeparator();
     }
-    connect(parameters, &QAction::triggered, this, [this, laneId] {
-        editLaneKeyParameters(laneId);
-    });
-    menu.addSeparator();
     auto* groupMenu = menu.addMenu(
         batchSelection
             ? tr("Move selected signals to group")
@@ -6602,22 +6370,6 @@ void MainWindow::showLaneContextMenu(
             duplicateLanesById(selectedLaneIds);
         } else {
             duplicateLaneById(laneId);
-        }
-    });
-    auto* hide = menu.addAction(
-        batchSelection
-            ? tr("Hide selected signals")
-            : tr("Hide signal"));
-    hide->setObjectName(QStringLiteral("HideLaneContextAction"));
-    hide->setToolTip(
-        batchSelection
-            ? tr("Hide all selected signals as one undoable edit")
-            : tr("Hide this signal; Show hidden items restores it"));
-    connect(hide, &QAction::triggered, this, [this, laneId, selectedLaneIds] {
-        if (selectedLaneIds.size() > 1) {
-            hideLanesById(selectedLaneIds);
-        } else {
-            hideLaneById(laneId);
         }
     });
     auto* remove = menu.addAction(
@@ -6950,180 +6702,44 @@ void MainWindow::createGroupWithLanes(const QStringList& laneIds)
     statusBar()->showMessage(message, 8'000);
 }
 
-void MainWindow::editLaneKeyParameters(const QString& laneId)
+void MainWindow::editClockForLane(const QString& laneId)
 {
     if (!commitPendingEdits()) return;
     auto* scenario = activeScenario();
     auto* lane = scenario ? findLane(*scenario, laneId.toStdString()) : nullptr;
-    if (!lane || lane->kind == LaneKind::Group) return;
+    if (!lane || lane->kind != LaneKind::Clock) return;
 
     const auto laneName = QString::fromStdString(lane->name);
     bool changed = false;
-    QString resultSummary;
-
-    if (lane->kind == LaneKind::Clock) {
-        const auto* original = findClock(project_, lane->clockDomainId);
-        if (!original) {
-            ui::MessageBox::warning(
-                this,
-                tr("Cannot edit clock"),
-                tr("The clock lane does not reference a valid clock domain."));
-            return;
-        }
-        const auto edited = promptClockParameters(this, project_, *original);
-        if (!edited) return;
-        const auto replacement = *edited;
-        const auto periodLabel = QString::fromStdString(
-            formatTick(replacement.period, project_.timeBase));
-        try {
-            changed = commandStack_.execute(std::make_unique<ChangeClockCommand>(
-                project_, *scenario, original->id, replacement));
-        } catch (const std::exception& exception) {
-            ui::MessageBox::warning(this, tr("Cannot change clock"), QString::fromUtf8(exception.what()));
-            return;
-        }
-        resultSummary = tr("%1 · period %2 · phase %3 · duty %4/%5 · %6 edge")
-                            .arg(laneName, periodLabel)
-                            .arg(QString::fromStdString(
-                                formatTick(replacement.phase, project_.timeBase)))
-                            .arg(replacement.dutyCycle.numerator)
-                            .arg(replacement.dutyCycle.denominator)
-                            .arg(replacement.activeEdge == ClockEdge::Rising
-                                     ? tr("rising")
-                                     : tr("falling"));
-    } else {
-        ui::Dialog dialog(this);
-        dialog.setObjectName(QStringLiteral("QuickLaneParametersDialog"));
-        dialog.setWindowTitle(
-            lane->kind == LaneKind::Bus ? tr("Bus parameters") : tr("Bit parameters"));
-        auto* root = new QVBoxLayout(&dialog);
-        auto* columns = new QHBoxLayout;
-        root->addLayout(columns);
-        auto* layout = new ui::FormLayout;
-        columns->addLayout(layout,1);
-        auto* color = ui::lineEdit(QString::fromStdString(lane->color));
-        color->setObjectName(QStringLiteral("LaneColorEdit"));
-        auto* height = ui::spinBox();
-        height->setObjectName(QStringLiteral("LaneHeightSpin"));
-        height->setRange(30, 240);
-        height->setValue(lane->height);
-        auto* clock = ui::comboBox();
-        clock->setObjectName(QStringLiteral("LaneClockDomainCombo"));
-        clock->addItem(tr("Asynchronous (no clock)"), QString{});
-        for (const auto& domain : project_.clockDomains) {
-            clock->addItem(
-                QString::fromStdString(domain.name),
-                QString::fromStdString(domain.id));
-        }
-        const auto clockIndex = clock->findData(QString::fromStdString(lane->clockDomainId));
-        clock->setCurrentIndex(std::max(0, clockIndex));
-        layout->addRow(tr("Color"), ui::colorField(color, &dialog));
-        layout->addRow(tr("Height"), height);
-        layout->addRow(tr("Clock domain"), clock);
-        auto* styleEditor = new SignalStyleEditor(signalStyleSettings(lane->extensions),true,&dialog);
-        columns->addWidget(styleEditor,1);
-
-        QSpinBox* width = nullptr;
-        QCheckBox* signedValue = nullptr;
-        QComboBox* radix = nullptr;
-        if (lane->kind == LaneKind::Bus) {
-            width = ui::spinBox();
-            width->setObjectName(QStringLiteral("BusWidthSpin"));
-            width->setRange(1, 65'536);
-            width->setValue(static_cast<int>(std::min<std::uint32_t>(lane->width, 65'536)));
-            signedValue = ui::checkBox(tr("Signed values"));
-            signedValue->setObjectName(QStringLiteral("BusSignedCheck"));
-            signedValue->setChecked(lane->isSigned);
-            radix = ui::comboBox();
-            radix->setObjectName(QStringLiteral("BusRadixCombo"));
-            for (const auto value : {Radix::Binary, Radix::Octal, Radix::Decimal, Radix::Hexadecimal}) {
-                const auto label = toString(value);
-                radix->addItem(
-                    QString::fromLatin1(label.data(), static_cast<qsizetype>(label.size())),
-                    static_cast<int>(value));
-            }
-            radix->setCurrentIndex(std::max(0, radix->findData(static_cast<int>(lane->radix))));
-            layout->addRow(tr("Width"), width);
-            layout->addRow(signedValue);
-            layout->addRow(tr("Radix"), radix);
-        }
-        auto* error = new QLabel;
-        error->setObjectName(QStringLiteral("QuickLaneParameterError"));
-        error->setWordWrap(true);
-        error->setProperty("waveState", QStringLiteral("error"));
-        error->hide();
-        root->addWidget(error);
-        auto* buttons = ui::buttonBox(
-            QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-        root->addWidget(buttons);
-        QColor parsedColor;
-        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        connect(
-            buttons,
-            &QDialogButtonBox::accepted,
-            &dialog,
-            [color, error, styleEditor, &dialog, &parsedColor] {
-                const QColor candidate(color->text().trimmed());
-                if (!candidate.isValid()) {
-                    error->setText(
-                        tr("Enter a valid HTML color, such as #4fc3f7."));
-                    error->show();
-                    color->setFocus(Qt::OtherFocusReason);
-                    color->selectAll();
-                    return;
-                }
-                parsedColor = candidate;
-                if (!styleEditor->valid()) {
-                    error->setText(tr("Use line width 0 (preset) or 0.75–4, and a valid fill color."));
-                    error->show(); return;
-                }
-                error->hide();
-                dialog.accept();
-            });
-        connect(color, &QLineEdit::textEdited, error, &QWidget::hide);
-        if (dialog.exec() != QDialog::Accepted || !parsedColor.isValid()) return;
-        auto replacement = *lane;
-        replacement.color = parsedColor.name(QColor::HexRgb).toStdString();
-        replacement.height = height->value();
-        replacement.clockDomainId = clock->currentData().toString().toStdString();
-        if (styleEditor->settings() != signalStyleSettings(lane->extensions))
-            storeSignalStyleSettings(replacement.extensions,styleEditor->settings());
-        if (lane->kind == LaneKind::Bus) {
-            replacement.width = static_cast<std::uint32_t>(width->value());
-            replacement.isSigned = signedValue->isChecked();
-            replacement.radix = static_cast<Radix>(radix->currentData().toInt());
-        }
-        const auto* selectedClock = replacement.clockDomainId.empty()
-            ? nullptr
-            : findClock(project_, replacement.clockDomainId);
-        const auto clockLabel = selectedClock
-            ? QString::fromStdString(selectedClock->name)
-            : tr("none");
-        const auto displaySummary = tr("color %1 · height %2 · clock %3")
-                                        .arg(QString::fromStdString(replacement.color))
-                                        .arg(replacement.height)
-                                        .arg(clockLabel);
-        if (lane->kind == LaneKind::Bus) {
-            const auto radixText = toString(replacement.radix);
-            resultSummary = tr("%1 · width %2 · %3 · %4 · %5")
-                                .arg(laneName)
-                                .arg(static_cast<qulonglong>(replacement.width))
-                                .arg(replacement.isSigned ? tr("signed") : tr("unsigned"))
-                                .arg(QString::fromLatin1(
-                                    radixText.data(),
-                                    static_cast<qsizetype>(radixText.size())))
-                                .arg(displaySummary);
-        } else {
-            resultSummary = tr("%1 · %2").arg(laneName, displaySummary);
-        }
-        try {
-            changed = commandStack_.execute(std::make_unique<ChangeLaneCommand>(
-                project_, *scenario, lane->id, replacement));
-        } catch (const std::exception& exception) {
-            ui::MessageBox::warning(this, tr("Cannot change lane"), QString::fromUtf8(exception.what()));
-            return;
-        }
+    const auto* original = findClock(project_, lane->clockDomainId);
+    if (!original) {
+        ui::MessageBox::warning(
+            this,
+            tr("Cannot edit clock"),
+            tr("The clock lane does not reference a valid clock domain."));
+        return;
     }
+    const auto edited = promptClockParameters(this, project_, *original);
+    if (!edited) return;
+    const auto& replacement = *edited;
+    const auto periodLabel = QString::fromStdString(
+        formatTick(replacement.period, project_.timeBase));
+    try {
+        changed = commandStack_.execute(std::make_unique<ChangeClockCommand>(
+            project_, *scenario, original->id, replacement));
+    } catch (const std::exception& exception) {
+        ui::MessageBox::warning(this, tr("Cannot change clock"), QString::fromUtf8(exception.what()));
+        return;
+    }
+    const auto resultSummary = tr("%1 · period %2 · phase %3 · duty %4/%5 · %6 edge")
+        .arg(laneName, periodLabel)
+        .arg(QString::fromStdString(
+            formatTick(replacement.phase, project_.timeBase)))
+        .arg(replacement.dutyCycle.numerator)
+        .arg(replacement.dutyCycle.denominator)
+        .arg(replacement.activeEdge == ClockEdge::Rising
+             ? tr("rising")
+             : tr("falling"));
 
     if (changed) {
         canvas_->refreshModel();
@@ -7411,10 +7027,6 @@ void MainWindow::updateLaneOrderActions()
         duplicateLaneAction_->setStatusTip(
             duplicateLaneAction_->toolTip());
     }
-    if (hideLaneAction_) {
-        hideLaneAction_->setEnabled(false);
-        hideLaneAction_->setText(tr("&Hide selected item"));
-    }
     if (removeLaneAction_) {
         removeLaneAction_->setEnabled(false);
         removeLaneAction_->setText(tr("&Remove selected lane / group…"));
@@ -7454,17 +7066,6 @@ void MainWindow::updateLaneOrderActions()
                 QLatin1Char('\n'),
                 QStringLiteral(" · "));
             duplicateLaneAction_->setStatusTip(repeatStatusTip);
-        }
-        if (hideLaneAction_) {
-            const auto laneId = selectedLaneIdForEditing();
-            const auto* lane = findLane(*scenario, laneId.toStdString());
-            hideLaneAction_->setEnabled(lane && lane->visible);
-            hideLaneAction_->setText(
-                lane && lane->kind == LaneKind::Group
-                    ? tr("&Hide selected group")
-                    : tr("&Hide selected signal"));
-            hideLaneAction_->setToolTip(
-                tr("Press Esc to clear the selected waveform range before hiding the whole item"));
         }
         return;
     }
@@ -7518,12 +7119,6 @@ void MainWindow::updateLaneOrderActions()
             duplicateLaneAction_->setToolTip(
                 tr("Copy the selected signals and waveforms as one block below the last source; one Ctrl+Z removes the block"));
         }
-        if (hideLaneAction_) {
-            hideLaneAction_->setEnabled(true);
-            hideLaneAction_->setText(
-                tr("&Hide %1 selected signals").arg(
-                    selectedLaneIds.size()));
-        }
         if (removeLaneAction_) {
             removeLaneAction_->setEnabled(true);
             removeLaneAction_->setText(
@@ -7549,13 +7144,6 @@ void MainWindow::updateLaneOrderActions()
         duplicateLaneAction_->setToolTip(
             tr("Copy the selected signal, properties, and waveform below the source"));
     }
-    if (hideLaneAction_) {
-        hideLaneAction_->setEnabled(iterator->visible);
-        hideLaneAction_->setText(
-            iterator->kind == LaneKind::Group
-                ? tr("&Hide selected group")
-                : tr("&Hide selected signal"));
-    }
     if (removeLaneAction_) {
         removeLaneAction_->setEnabled(true);
         removeLaneAction_->setText(
@@ -7567,61 +7155,6 @@ void MainWindow::updateLaneOrderActions()
     if (moveLaneUpAction_) moveLaneUpAction_->setEnabled(index > 0);
     if (moveLaneDownAction_) {
         moveLaneDownAction_->setEnabled(std::next(iterator) != scenario->lanes.end());
-    }
-}
-
-void MainWindow::editLaneById(const QString& laneId)
-{
-    if (!commitPendingEdits()) return;
-    auto* scenario = activeScenario();
-    auto* lane = scenario ? findLane(*scenario, laneId.toStdString()) : nullptr;
-    if (!lane) return;
-    const auto laneWasVisible = lane->visible;
-    const auto replacement = promptLaneProperties(
-        this,
-        project_,
-        *scenario,
-        *lane,
-        false);
-    if (!replacement) return;
-    const auto replacementName = QString::fromStdString(replacement->name);
-    bool changed = false;
-    try {
-        changed = commandStack_.execute(std::make_unique<ChangeLaneCommand>(
-            project_,
-            *scenario,
-            lane->id,
-            *replacement));
-    } catch (const std::exception& exception) {
-        ui::MessageBox::warning(
-            this,
-            tr("Cannot change lane"),
-            QString::fromUtf8(exception.what()));
-        return;
-    }
-    if (!changed) {
-        statusBar()->showMessage(
-            tr("No properties changed for %1").arg(replacementName),
-            3'000);
-        canvas_->revealLocation(laneId, canvas_->cursorTick());
-        selectLaneItem(signalTree_, laneId);
-        selectLaneItem(groupTree_, laneId);
-        return;
-    }
-    canvas_->refreshModel();
-    markEdited();
-    canvas_->revealLocation(laneId, canvas_->cursorTick());
-    selectLaneItem(signalTree_, laneId);
-    selectLaneItem(groupTree_, laneId);
-    if (laneWasVisible && !replacement->visible) {
-        statusBar()->showMessage(
-            tr("Hidden %1 · use Show hidden items at the bottom or in Edit · Ctrl+Z to undo")
-                .arg(replacementName),
-            8'000);
-    } else {
-        statusBar()->showMessage(
-            tr("Changed properties for %1 · Ctrl+Z to undo").arg(replacementName),
-            5'000);
     }
 }
 
@@ -9971,29 +9504,11 @@ void MainWindow::createActions()
         &WaveCanvas::clearSelectedSegmentActionPreview);
 
     editMenu_->addSeparator();
-    auto* addLaneAction = editMenu_->addAction(
-        tr("Add &lane…"),
-        this,
-        &MainWindow::addLane);
-    addLaneAction->setToolTip(tr("Add a signal lane with editable structural properties"));
     auto* addGroupAction = new QAction(tr("Add group…"), this);
     connect(addGroupAction, &QAction::triggered, this, &MainWindow::addGroup);
     addGroupAction->setObjectName(QStringLiteral("AddGroupAction"));
     addGroupAction->setToolTip(
-        tr("Create an empty Group by name; advanced properties remain available from its header"));
-    auto* editLaneAction = editMenu_->addAction(
-        tr("Lane / group &properties…"),
-        this,
-        &MainWindow::editSelectedLane);
-    editLaneAction->setToolTip(tr("Edit the selected lane or group without changing its stable ID"));
-    hideLaneAction_ = editMenu_->addAction(
-        tr("&Hide selected item"),
-        this,
-        &MainWindow::hideSelectedLane);
-    hideLaneAction_->setObjectName(QStringLiteral("HideLaneAction"));
-    hideLaneAction_->setToolTip(
-        tr("Hide the selected signal or group; Show hidden items restores it"));
-    hideLaneAction_->setEnabled(false);
+        tr("Create an empty Group by name"));
     showHiddenLanesAction_ = editMenu_->addAction(
         tr("Show hidden items"),
         this,
@@ -11249,13 +10764,6 @@ void MainWindow::createDocks()
             const auto laneId = item ? item->data(0, Qt::UserRole).toString() : QString{};
             if (!laneId.isEmpty()) canvas_->revealLocation(laneId, canvas_->cursorTick());
         });
-    connect(
-        signalTree_,
-        &QTreeWidget::itemDoubleClicked,
-        this,
-        [this](QTreeWidgetItem* item, int) {
-            if (item) editLaneById(item->data(0, Qt::UserRole).toString());
-        });
     clockTree_ = ui::tree();
     clockTree_->setHeaderLabels({tr("Clock"), tr("Period")});
     clockTree_->setRootIsDecorated(false);
@@ -11275,13 +10783,6 @@ void MainWindow::createDocks()
         [this](QTreeWidgetItem* item, int) {
             const auto laneId = item ? item->data(0, Qt::UserRole).toString() : QString{};
             if (!laneId.isEmpty()) canvas_->revealLocation(laneId, canvas_->cursorTick());
-        });
-    connect(
-        groupTree_,
-        &QTreeWidget::itemDoubleClicked,
-        this,
-        [this](QTreeWidgetItem* item, int) {
-            if (item) editLaneById(item->data(0, Qt::UserRole).toString());
         });
     navigatorTabs->addTab(signalTree_, tr("Signals"));
     navigatorTabs->addTab(clockTree_, tr("Clocks"));

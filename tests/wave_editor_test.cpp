@@ -375,7 +375,7 @@ private slots:
         editor->show();
         owner.close();
     }
-    void propertiesOrderingDeletionAndClock()
+    void laneMenuOrderingDeletionAndClock()
     {
         auto editor = create();
         configure(editor.get(), {{"mode", "edit"}});
@@ -385,18 +385,8 @@ private slots:
         const auto dataId = QString::fromStdString(project(editor.get()).scenarios.front().lanes[1].id);
         view->editLaneParametersRequested(dataId, editor->mapToGlobal(QPoint(80, 80)));
         QTest::qWait(10);
-        auto* properties = editor->findChild<QAction*>("waveEditorProperties");
-        QVERIFY(properties);
-        QTimer::singleShot(0, [] {
-            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
-            if (!dialog) return;
-            type(dialog->findChild<QLineEdit*>("LanePropertiesWidthEdit"), "16");
-            QTest::mouseClick(dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok), Qt::LeftButton);
-        });
-        properties->trigger();
-        QCOMPARE(project(editor.get()).scenarios.front().lanes[1].width, std::uint32_t(16));
-        view->editLaneParametersRequested(dataId, editor->mapToGlobal(QPoint(80, 80)));
-        QTest::qWait(10);
+        QVERIFY(!editor->findChild<QAction*>("waveEditorProperties"));
+        QCOMPARE(project(editor.get()).scenarios.front().lanes[1].width, std::uint32_t(8));
         const auto moveActions = editor->findChildren<QAction*>("waveEditorMoveUp");
         QVERIFY(!moveActions.isEmpty());
         moveActions.last()->trigger();

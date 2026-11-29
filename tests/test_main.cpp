@@ -504,109 +504,24 @@ void testLaneAndGroupPropertyEditing()
         shownStateId,
         "no-effect show hidden lanes command changed history state");
 
-    const auto beforeHideStateId = stack.stateId();
-    expect(
-        stack.execute(std::make_unique<wave::HideLaneCommand>(
-            scenario,
-            "lane-request")),
-        "hide lane command reported no effect");
-    expect(
-        !wave::findLane(scenario, "lane-request")->visible,
-        "hide lane command left the signal visible");
-    expectEqual(
-        stack.undoDescription(),
-        std::string{"Hide lane"},
-        "hide lane command exposed the wrong Undo description");
-    const auto hiddenSignalStateId = stack.stateId();
-    expect(
-        !stack.execute(std::make_unique<wave::HideLaneCommand>(
-            scenario,
-            "lane-request")),
-        "hiding an already hidden signal reported an effect");
-    expectEqual(
-        stack.stateId(),
-        hiddenSignalStateId,
-        "no-effect hide lane command changed history state");
-    expect(stack.undo(), "hide lane undo failed");
-    expect(
-        wave::findLane(scenario, "lane-request")->visible,
-        "hide lane undo did not restore the signal");
-    expect(stack.redo(), "hide lane redo failed");
-    expect(
-        !wave::findLane(scenario, "lane-request")->visible,
-        "hide lane redo did not hide the signal again");
-    expect(
-        stack.execute(std::make_unique<wave::ShowLaneCommand>(
-            scenario,
-            "lane-request")),
-        "show lane command reported no effect");
-    expect(
-        wave::findLane(scenario, "lane-request")->visible,
-        "show lane command left the signal hidden");
-    expectEqual(
-        stack.undoDescription(),
-        std::string{"Show lane"},
-        "show lane command exposed the wrong Undo description");
-    const auto shownSignalStateId = stack.stateId();
-    expect(
-        !stack.execute(std::make_unique<wave::ShowLaneCommand>(
-            scenario,
-            "lane-request")),
-        "showing an already visible signal reported an effect");
-    expectEqual(
-        stack.stateId(),
-        shownSignalStateId,
-        "no-effect show lane command changed history state");
-    expect(stack.undo(), "show lane undo failed");
-    expect(
-        !wave::findLane(scenario, "lane-request")->visible,
-        "show lane undo did not hide the signal again");
-    expect(stack.redo(), "show lane redo failed");
-    expect(
-        wave::findLane(scenario, "lane-request")->visible,
-        "show lane redo did not restore the signal");
-    expect(stack.undo(), "second show lane undo failed");
-    expect(
-        !wave::findLane(scenario, "lane-request")->visible,
-        "second show lane undo did not restore hidden state");
-    expect(stack.undo(), "second hide lane undo failed");
-    expectEqual(
-        stack.stateId(),
-        beforeHideStateId,
-        "hide lane Undo did not restore the original history state");
-
-    expect(
-        stack.execute(std::make_unique<wave::HideLaneCommand>(
-            scenario,
-            group.id)),
-        "hide group command reported no effect");
-    expect(
-        !wave::findLane(scenario, group.id)->visible,
-        "hide group command left the group visible");
-    expectEqual(
-        stack.undoDescription(),
-        std::string{"Hide group"},
-        "hide group command exposed the wrong Undo description");
-    expect(
-        stack.execute(std::make_unique<wave::ShowLaneCommand>(
-            scenario,
-            group.id)),
-        "show group command reported no effect");
-    expect(
-        wave::findLane(scenario, group.id)->visible,
-        "show group command left the group hidden");
-    expectEqual(
-        stack.undoDescription(),
-        std::string{"Show group"},
-        "show group command exposed the wrong Undo description");
-    expect(stack.undo(), "show group undo failed");
-    expect(
-        !wave::findLane(scenario, group.id)->visible,
-        "show group undo did not hide the group again");
-    expect(stack.undo(), "hide group undo failed");
-    expect(
-        wave::findLane(scenario, group.id)->visible,
-        "hide group undo did not restore the group");
+    auto legacyScenario = scenario;
+    wave::findLane(legacyScenario, "lane-request")->visible = false;
+    wave::findLane(legacyScenario, group.id)->visible = false;
+    wave::CommandStack restore;
+    for (const auto& id : {std::string{"lane-request"}, group.id}) {
+        const auto* item = wave::findLane(legacyScenario, id);
+        expect(restore.execute(std::make_unique<wave::ShowLaneCommand>(legacyScenario, id)),
+               "legacy hidden item was not restored");
+        expect(item->visible, "restored item remains hidden");
+        expectEqual(restore.undoDescription(), std::string{id == group.id ? "Show group" : "Show lane"},
+                    "selective restore exposed the wrong Undo description");
+        const auto restoredState = restore.stateId();
+        expect(!restore.execute(std::make_unique<wave::ShowLaneCommand>(legacyScenario, id)),
+               "showing a visible item polluted history");
+        expectEqual(restore.stateId(), restoredState, "no-effect restore changed the history state");
+        expect(restore.undo() && !item->visible, "Undo did not restore the saved visibility");
+        expect(restore.redo() && item->visible, "Redo did not restore the item");
+    }
 
     const auto* data = wave::findLane(scenario, "lane-data");
     expect(data != nullptr, "data lane is missing");
@@ -868,67 +783,6 @@ void testLaneAndGroupRemoval()
 
 void testBatchLaneCleanup()
 {
-    {
-        auto project = wave::makeDemonstrationProject();
-        auto& scenario = project.scenarios.front();
-        const auto original = scenario;
-        wave::CommandStack stack;
-        expect(
-            stack.execute(std::make_unique<wave::HideLanesCommand>(
-                scenario,
-                std::vector<std::string>{
-                    "lane-reset",
-                    "lane-request",
-                    "lane-ack",
-                })),
-            "batch lane hiding reported no effect");
-        expect(
-            !wave::findLane(scenario, "lane-reset")->visible
-                && !wave::findLane(scenario, "lane-request")->visible
-                && !wave::findLane(scenario, "lane-ack")->visible,
-            "batch lane hiding left a selected signal visible");
-        expectEqual(
-            stack.undoDescription(),
-            std::string{"Hide selected signals"},
-            "batch lane hiding exposed the wrong Undo description");
-        expect(stack.undo(), "batch lane hiding undo failed");
-        expectEqual(
-            scenario,
-            original,
-            "batch lane hiding undo did not restore the exact scenario");
-        expect(stack.redo(), "batch lane hiding redo failed");
-        expect(
-            !wave::findLane(scenario, "lane-reset")->visible
-                && !wave::findLane(scenario, "lane-request")->visible
-                && !wave::findLane(scenario, "lane-ack")->visible,
-            "batch lane hiding redo failed");
-        expect(stack.undo(), "second batch lane hiding undo failed");
-
-        bool rejectedDuplicate = false;
-        try {
-            [[maybe_unused]] wave::HideLanesCommand invalid(
-                scenario,
-                {"lane-reset", "lane-reset"});
-        } catch (const std::invalid_argument&) {
-            rejectedDuplicate = true;
-        }
-        expect(
-            rejectedDuplicate,
-            "batch lane hiding accepted a duplicate identity");
-
-        bool rejectedGroup = false;
-        try {
-            [[maybe_unused]] wave::HideLanesCommand invalid(
-                scenario,
-                {"lane-reset", "group-handshake"});
-        } catch (const std::invalid_argument&) {
-            rejectedGroup = true;
-        }
-        expect(
-            rejectedGroup,
-            "batch lane hiding accepted a Group");
-    }
-
     auto project = wave::makeDemonstrationProject();
     auto& scenario = project.scenarios.front();
     project.importedTraces.push_back({

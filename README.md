@@ -2,7 +2,9 @@
 
 源码仓库：[RutenunexJX/Tickx](https://github.com/RutenunexJX/Tickx)。
 
-当前版本为 `v0.15.11`。
+当前版本为 `v0.15.12`。
+
+0.15.12 移除通用新增通道、通道／分组属性和隐藏选中信号操作，包括对应的右键与双击入口。画布可分别新增时钟、位信号和总线，也可恢复旧工程中已隐藏的项目。
 
 0.15.11 将波形导出统一为 SVG 和 PNG，两种图片均使用编辑器当前选中的样式，覆盖全部 10 套预设。DeskGrid 鱼骨节点可打开完整 Tickx，并按节点隔离工程恢复草稿。
 
@@ -36,7 +38,7 @@ Tickx 是用于 FPGA 数字时序设计与验证场景编排的独立桌面应�
 Project、Inspector、Scenario Dock 或模式切换栏。它提供整数 tick
 时间模型、clock/bit/bus/enum/transaction/event/group lane、自绘可滚动画布、光标锚定
 缩放、多 lane 框选、区间绘制、时钟局部门控/禁用、时钟参数编辑与周期
-事件重定时、Lane/Group 创建、属性编辑、显示重排与事务化删除、复制/粘贴、撤销/重做、
+事件重定时、信号与分组的创建、重命名、显示重排与事务化删除、复制/粘贴、撤销/重做、
 Event/Segment 双向同步、Marker、Relation、版本化 JSON 工程安全保存与迁移、包含未命名工程的后台恢复快照，
 以及使用编辑器当前样式的 SVG 和 PNG 波形图导出。VCD/FST/CSV 导入、报告生成及跨应用桥接能力保留在独立 CLI 和领域模块中；嵌入式
 Simulation Result 工作区直接复用同一比较领域模块。验收证据见

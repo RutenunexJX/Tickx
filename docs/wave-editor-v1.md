@@ -68,8 +68,8 @@ have independent components synchronized by the document model. Do not share
 mutable Project pointers or recreate components on model echoes.
 
 Inline signal creation is one transaction; Escape cancels without removing
-the existing redo branch. Property dialogs and validation match standalone.
-Signal headers support reorder, rename and deletion.
+the existing redo branch. Signal headers support reorder, rename and deletion.
+The clock header opens the same clock timing dialog as the standalone editor.
 
 Sync requires matching project/scenario IDs and timebase. Equal projects are
 no-ops. Different content updates the same objects and preserves compatible
