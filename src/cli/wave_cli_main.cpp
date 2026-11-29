@@ -152,7 +152,7 @@ const std::array<CompatibilityCommand, 3>& compatibilityCommands()
         {
             QStringLiteral("generate"),
             QStringLiteral("wave-generate"),
-            QStringLiteral("Generate HDL, verification and documentation artifacts."),
+            QStringLiteral("Export the scenario as SVG and PNG waveform images."),
             false,
         },
         {

@@ -3,7 +3,7 @@
 #include "ElaAppBar.h"
 #include "main_window.h"
 #include "lane_editing.h"
-#include "signal_style_preview.h"
+#include "signal_style_dialog.h"
 #include <QScreen>
 
 #include "wave/export.h"
@@ -44,6 +44,7 @@
 #include <QFocusEvent>
 #include <QFrame>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QHBoxLayout>
 #include <QFormLayout>
 #include <QHeaderView>
@@ -358,7 +359,7 @@ std::optional<ExportOptions> requestExportOptions(
 {
     ui::Dialog dialog(parent);
     dialog.setObjectName(QStringLiteral("ExportOptionsDialog"));
-    dialog.setWindowTitle(QObject::tr("Export scenario"));
+    dialog.setWindowTitle(QObject::tr("Export SVG and PNG"));
     auto* layout = new ui::FormLayout(&dialog);
     auto* scope = ui::comboBox();
     scope->setObjectName(QStringLiteral("ExportScopeCombo"));
@@ -381,9 +382,6 @@ std::optional<ExportOptions> requestExportOptions(
     dpi->setObjectName(QStringLiteral("ExportPngDpiSpin"));
     dpi->setRange(72, 600);
     dpi->setValue(192);
-    auto* pdfSpan = ui::lineEdit(QStringLiteral("0 tick"));
-    pdfSpan->setObjectName(QStringLiteral("ExportPdfSpanEdit"));
-    pdfSpan->setToolTip(QObject::tr("0 keeps the selected time range together; signal rows paginate automatically"));
     auto* relations = ui::checkBox(QObject::tr("Include relations"));
     relations->setObjectName(QStringLiteral("ExportRelationsCheck"));
     relations->setChecked(true);
@@ -398,7 +396,6 @@ std::optional<ExportOptions> requestExportOptions(
     layout->addRow(QObject::tr("End"), end);
     layout->addRow(QObject::tr("Logical width"), width);
     layout->addRow(QObject::tr("PNG DPI"), dpi);
-    layout->addRow(QObject::tr("PDF page span"), pdfSpan);
     layout->addRow(relations);
     layout->addRow(markers);
     layout->addRow(annotations);
@@ -423,7 +420,6 @@ std::optional<ExportOptions> requestExportOptions(
     });
     QObject::connect(start, &QLineEdit::textEdited, error, &QWidget::hide);
     QObject::connect(end, &QLineEdit::textEdited, error, &QWidget::hide);
-    QObject::connect(pdfSpan, &QLineEdit::textEdited, error, &QWidget::hide);
     updateRangeFields();
 
     std::optional<ExportOptions> acceptedOptions;
@@ -499,23 +495,6 @@ std::optional<ExportOptions> requestExportOptions(
                 options.end = *parsedEnd;
             }
 
-            QString parseError;
-            std::optional<std::int64_t> unusedCycle;
-            const auto parsedSpan = parseTimeText(
-                pdfSpan->text(),
-                project.timeBase,
-                nullptr,
-                unusedCycle,
-                parseError);
-            if (!parsedSpan || *parsedSpan < 0) {
-                showError(
-                    parseError.isEmpty()
-                        ? QObject::tr("PDF page span must be non-negative.")
-                        : parseError,
-                    pdfSpan);
-                return;
-            }
-            options.pdfPageSpanTicks = *parsedSpan;
             acceptedOptions = std::move(options);
             error->hide();
             dialog.accept();
@@ -624,26 +603,45 @@ void storeRecentProjectPaths(const QStringList& paths)
     settings.setValue(QStringLiteral("files/recentProjects"), paths);
 }
 
-QString autosavePathForProject(const QString& projectPath)
+QString scopedUntitledRecoveryPath(const QString& scope)
 {
-    return projectPath.isEmpty()
-        ? untitledRecoveryPath()
-        : projectPath + QStringLiteral(".autosave");
+    const QFileInfo normal(untitledRecoveryPath());
+    return scope.isEmpty() ? normal.filePath() : normal.absoluteDir().filePath(
+        QStringLiteral("deskgrid/") + scope + QLatin1Char('/') + normal.fileName());
 }
 
-QString projectPathForLoadedFile(const QString& loadedPath)
+QString autosavePathForProject(const QString& projectPath, const QString& scope)
 {
-    if (QString::compare(
-            QFileInfo(loadedPath).absoluteFilePath(),
-            QFileInfo(untitledRecoveryPath()).absoluteFilePath(),
-            Qt::CaseInsensitive)
-        == 0) {
-        return {};
-    }
+    if (scope.isEmpty()) return projectPath.isEmpty() ? untitledRecoveryPath() : projectPath + QStringLiteral(".autosave");
+    if (!isDeskGridNodeKey(scope)) return {};
+    if (projectPath.isEmpty()) return scopedUntitledRecoveryPath(scope);
+    const QFileInfo requested(projectPath);
+    const auto canonical = requested.canonicalFilePath();
+    const QFileInfo physical(canonical.isEmpty() ? requested.absoluteFilePath() : canonical);
+    return physical.absoluteDir().filePath(QStringLiteral(".tickx-recovery/") + scope
+        + QLatin1Char('/') + physical.fileName() + QStringLiteral(".autosave"));
+}
+
+struct SnapshotOrigin {
+    QString projectPath;
+    QString scope;
+};
+
+constexpr auto recoveryBaseKey = "_tickxDeskGridRecoveryV2";
+
+SnapshotOrigin snapshotOrigin(const QString& loadedPath)
+{
+    if (sameProjectPath(loadedPath, untitledRecoveryPath())) return {};
+    const QFileInfo snapshot(loadedPath);
+    auto directory = snapshot.absoluteDir();
+    const auto scope = directory.dirName();
     const auto suffix = QStringLiteral(".autosave");
-    return loadedPath.endsWith(suffix, Qt::CaseInsensitive)
-        ? loadedPath.first(loadedPath.size() - suffix.size())
-        : loadedPath;
+    if (isDeskGridNodeKey(scope)) {
+        if (sameProjectPath(loadedPath, scopedUntitledRecoveryPath(scope))) return {{}, scope};
+        if (directory.cdUp() && directory.dirName() == QStringLiteral(".tickx-recovery") && directory.cdUp())
+            return {directory.filePath(snapshot.fileName().chopped(suffix.size())), scope};
+    }
+    return {loadedPath.chopped(suffix.size()), {}};
 }
 
 
@@ -697,6 +695,35 @@ bool MainWindow::sameProjectFileRevision(
     return left.state == right.state
         && (left.state != ProjectFileRevision::State::Present
             || left.sha256 == right.sha256);
+}
+
+void MainWindow::addRecoveryBaseRevision(Project& snapshot) const
+{
+    if (recoveryScope_.isEmpty()) return;
+    const auto& revision = loadedProjectRevision_;
+    const auto base = revision.state == ProjectFileRevision::State::Present ? QString::fromLatin1(revision.sha256.toHex())
+        : revision.state == ProjectFileRevision::State::Missing ? QStringLiteral("missing") : QStringLiteral("unreadable");
+    QJsonObject record{{"node", recoveryScope_}, {"base", base}};
+    const auto original = snapshot.extensions.find(recoveryBaseKey);
+    if (original != snapshot.extensions.end()) record.insert("original", QString::fromStdString(original->second));
+    snapshot.extensions[recoveryBaseKey] = QJsonDocument(record).toJson(QJsonDocument::Compact).toStdString();
+}
+
+MainWindow::ProjectFileRevision MainWindow::readRecoveryBaseRevision(Project& snapshot, const QString& physicalPath) const
+{
+    if (recoveryScope_.isEmpty()) return projectFileRevision(physicalPath);
+    const auto field = snapshot.extensions.find(recoveryBaseKey);
+    // A private draft without a verified baseline still requires an explicit choice before overwriting a file.
+    const ProjectFileRevision unknown{ProjectFileRevision::State::Unreadable, {}};
+    if (field == snapshot.extensions.end()) return unknown;
+    const auto record = QJsonDocument::fromJson(QByteArray::fromStdString(field->second)).object();
+    if (record.value("node").toString() != recoveryScope_) return unknown;
+    if (record.value("original").isString()) field->second = record.value("original").toString().toStdString();
+    else snapshot.extensions.erase(field);
+    const auto base = record.value("base").toString();
+    if (base == QStringLiteral("missing")) return {};
+    if (!isDeskGridNodeKey(base)) return unknown;
+    return {ProjectFileRevision::State::Present, QByteArray::fromHex(base.toLatin1())};
 }
 
 MainWindow::ExternalProjectChangeSummary
@@ -1366,8 +1393,21 @@ QString untitledRecoveryPath()
 
 QString preferredProjectLoadPath(const QString& requestedPath)
 {
+    return preferredProjectLoadPath(requestedPath, {});
+}
+
+bool isDeskGridNodeKey(const QString& key)
+{
+    return key.size() == 64 && std::all_of(key.cbegin(), key.cend(), [](QChar c) {
+        return (c >= QLatin1Char('0') && c <= QLatin1Char('9')) || (c >= QLatin1Char('a') && c <= QLatin1Char('f'));
+    });
+}
+
+QString preferredProjectLoadPath(const QString& requestedPath, const QString& recoveryScope)
+{
+    if (!recoveryScope.isEmpty() && !isDeskGridNodeKey(recoveryScope)) return {};
     if (requestedPath.isEmpty()) {
-        const auto recoveryPath = untitledRecoveryPath();
+        const auto recoveryPath = scopedUntitledRecoveryPath(recoveryScope);
         const QFileInfo recoveryInfo(recoveryPath);
         return recoveryInfo.exists()
                 && recoveryInfo.isFile()
@@ -1378,14 +1418,15 @@ QString preferredProjectLoadPath(const QString& requestedPath)
     if (requestedPath.endsWith(
             QStringLiteral(".autosave"),
             Qt::CaseInsensitive)) {
-        return requestedPath;
+        const auto origin = snapshotOrigin(requestedPath);
+        return origin.scope == recoveryScope ? requestedPath : preferredProjectLoadPath(origin.projectPath, recoveryScope);
     }
-    const auto recoveryPath = autosavePathForProject(requestedPath);
+    const auto recoveryPath = autosavePathForProject(requestedPath, recoveryScope);
     const QFileInfo recoveryInfo(recoveryPath);
     if (!recoveryInfo.exists() || !recoveryInfo.isFile()) return requestedPath;
 
     const QFileInfo projectInfo(requestedPath);
-    if (projectInfo.exists()
+    if (recoveryScope.isEmpty() && projectInfo.exists()
         && recoveryInfo.lastModified() <= projectInfo.lastModified()) {
         return requestedPath;
     }
@@ -1399,9 +1440,17 @@ MainWindow::MainWindow(
     const std::optional<std::size_t> initialScenarioIndex,
     const bool loadFirstTrace,
     QString wellenReaderExecutable)
+    : MainWindow(std::move(project), std::move(projectFile), parent, initialScenarioIndex, loadFirstTrace,
+          std::move(wellenReaderExecutable), {})
+{}
+
+MainWindow::MainWindow(Project project, QString projectFile, QWidget* parent,
+    const std::optional<std::size_t> initialScenarioIndex, const bool loadFirstTrace,
+    QString wellenReaderExecutable, QString recoveryScope)
     : QMainWindow(parent)
     , project_(std::move(project))
     , projectFile_(std::move(projectFile))
+    , recoveryScope_(std::move(recoveryScope))
     , wellenReaderExecutable_(
           wellenReaderExecutable.isEmpty()
               ? defaultWellenReaderPath()
@@ -1414,10 +1463,10 @@ MainWindow::MainWindow(
         Qt::CaseInsensitive);
     recoveryLoaded_ = recoveredSnapshot;
     if (recoveredSnapshot) {
-        projectFile_ = projectPathForLoadedFile(projectFile_);
+        projectFile_ = snapshotOrigin(projectFile_).projectPath;
         dirty_ = true;
     }
-    loadedProjectRevision_ = projectFileRevision(projectFile_);
+    loadedProjectRevision_ = recoveredSnapshot ? readRecoveryBaseRevision(project_, projectFile_) : projectFileRevision(projectFile_);
     if (!project_.scenarios.empty()) {
         activeScenarioIndex_ = initialScenarioIndex
             ? std::min(*initialScenarioIndex, project_.scenarios.size() - 1)
@@ -1839,43 +1888,9 @@ MainWindow::MainWindow(
     styleAction->setObjectName(QStringLiteral("SignalStyleDefaultsAction"));
     connect(styleAction, &QAction::triggered, this, [this] {
         if (!commitPendingEdits()) return;
-        ui::Dialog dialog(this);
-        dialog.setObjectName(QStringLiteral("SignalStyleDefaultsDialog"));
-        dialog.setWindowTitle(tr("Signal and background styles"));
-        auto* layout = new QVBoxLayout(&dialog);
-        auto* pages = ui::tabs(&dialog);
-        pages->setObjectName(QStringLiteral("SignalStylePages"));
-        auto* settingsPage = new QWidget(pages);
-        auto* settingsLayout = new QVBoxLayout(settingsPage);
-        auto* editor = new SignalStyleEditor(signalStyleSettings(project_.extensions), false, settingsPage);
-        settingsLayout->addWidget(editor);
-        settingsLayout->addStretch();
-        pages->addTab(settingsPage, tr("Settings"));
-        pages->addTab(createSignalStylePreviewPage(editor, pages), tr("Preview"));
-        layout->addWidget(pages, 1);
-        dialog.resize(QSize(860, 650).boundedTo(dialog.screen()->availableGeometry().size() - QSize(40, 60)));
-        auto* error = ui::text(tr("Use line width 0 (preset) or 0.75–4, and a valid fill color."), &dialog);
-        error->setProperty("waveState", "error"); error->hide(); layout->addWidget(error);
-        auto* buttons = ui::buttonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-        layout->addWidget(buttons);
-        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
-            if (editor->valid()) dialog.accept(); else error->show();
-        });
-        if (dialog.exec() != QDialog::Accepted) return;
-        class StyleCommand final : public EditCommand {
-        public:
-            StyleCommand(Project& project, const SignalStyleSettings& settings)
-                : project_(project), before_(project.extensions), after_(before_) { storeSignalStyleSettings(after_,settings); }
-            void redo() override { project_.extensions = after_; }
-            void undo() override { project_.extensions = before_; }
-            std::string description() const override { return "Change signal style defaults"; }
-            bool hasEffect() const noexcept override { return before_ != after_; }
-        private:
-            Project& project_;
-            JsonExtensions before_, after_;
-        };
-        if (commandStack_.execute(std::make_unique<StyleCommand>(project_,editor->settings()))) {
+        SignalStyleDialog dialog(project_, false, this);
+        if (dialog.exec() != QDialog::Accepted || !dialog.hasChanges()) return;
+        if (commandStack_.execute(signalStyleDefaultsCommand(project_, dialog.settings()))) {
             canvas_->refreshModel(); markEdited();
         }
     });
@@ -1883,7 +1898,7 @@ MainWindow::MainWindow(
         rememberProjectPath(projectFile_);
     }
     createToolBars();
-    ui::installTitleMenus(this);
+    if (!qApp->property("waveworkbench.hostedWindow").toBool()) ui::installTitleMenus(this);
     if (simulationResultMode_) {
         if (auto* waveformToolbar = findChild<QToolBar*>(
                 QStringLiteral("WaveformToolbar"))) {
@@ -2126,6 +2141,7 @@ MainWindow::MainWindow(
         this,
         &MainWindow::finishAutosave);
     initializeProjectFileMonitoring();
+    if (recoveredSnapshot && !recoveryScope_.isEmpty()) scheduleExternalProjectInspection();
     statusBar()->hide();
     connect(statusBar(), &QStatusBar::messageChanged, this, [this](const QString& message) {
         static const QRegularExpression important(
@@ -2164,8 +2180,18 @@ MainWindow::MainWindow(
 void MainWindow::resizeEvent(QResizeEvent* event)
 {
     QMainWindow::resizeEvent(event);
-    if (!parentWidget() && windowFitTimer_ && isVisible() && event->oldSize().isValid())
+    if (!parentWidget() && !qApp->property("waveworkbench.hostedWindow").toBool()
+        && windowFitTimer_ && isVisible() && event->oldSize().isValid())
         windowFitTimer_->start();
+}
+
+QJsonObject MainWindow::presentationState() const
+{
+    const auto [start, end] = canvas_->visibleTimeRange();
+    return {{"project", projectFile_.isEmpty() ? QString{} : QFileInfo(projectFile_).absoluteFilePath()},
+        {"dirty", dirty_}, {"activeEditor", hasActiveInlineEditor() || canvas_->hasActiveInteraction()},
+        {"cursor", QString::number(canvas_->cursorTick())},
+        {"start", QString::number(start)}, {"end", QString::number(end)}};
 }
 
 #ifdef Q_OS_WIN
@@ -4425,6 +4451,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
         }
         rememberActiveScenarioLocation();
         event->accept();
+        emit closeAccepted();
     } else {
         event->ignore();
     }
@@ -4912,7 +4939,7 @@ QString MainWindow::synchronizeDirtyState()
     if (autosaveTimer_) autosaveTimer_->stop();
     ++autosaveGeneration_;
     autosavePending_ = false;
-    const auto snapshotPath = autosavePathForProject(projectFile_);
+    const auto snapshotPath = autosavePathForProject(projectFile_, recoveryScope_);
     if (snapshotPath.isEmpty()
         || snapshotPath == autosaveInFlightPath_
         || !QFileInfo::exists(snapshotPath)
@@ -8093,12 +8120,15 @@ void MainWindow::exportArtifacts()
     if (!commitPendingEdits()) return;
     const auto* scenario = activeScenario();
     if (!scenario) return;
-    const auto options = requestExportOptions(
+    auto options = requestExportOptions(
         this,
         project_,
         *scenario,
         canvas_->selectedTimeRange());
     if (!options) return;
+    options->colorScheme = waveformColorScheme(canvas_->palette());
+    if (const auto* lane = findLane(*scenario, canvas_->selectedLaneId().toStdString()))
+        options->gridClockDomainId = lane->clockDomainId;
 
     const auto suggestedDirectory = projectFile_.isEmpty()
         ? QDir::current().filePath(QStringLiteral("exports"))
@@ -8106,28 +8136,14 @@ void MainWindow::exportArtifacts()
     QDir().mkpath(suggestedDirectory);
     const auto directory = QFileDialog::getExistingDirectory(
         this,
-        tr("Export Tickx artifacts"),
+        tr("Export SVG and PNG images"),
         suggestedDirectory,
         QFileDialog::ShowDirsOnly);
     if (directory.isEmpty()) return;
 
     const auto result = generateArtifactBundle(project_, *scenario, *options);
-    QStringList diagnosticLines;
-    for (const auto& diagnostic : result.diagnostics) {
-        const auto code = toString(diagnostic.code);
-        diagnosticLines.append(
-            tr("%1 [%2] %3")
-                .arg(severityText(diagnostic.severity))
-                .arg(QString::fromLatin1(code.data(), static_cast<qsizetype>(code.size())))
-                .arg(QString::fromStdString(diagnostic.message)));
-    }
     if (!result.ok()) {
-        auto message = result.error;
-        if (!diagnosticLines.isEmpty()) {
-            if (!message.isEmpty()) message += QLatin1Char('\n');
-            message += diagnosticLines.join(QLatin1Char('\n'));
-        }
-        ui::MessageBox::critical(this, tr("Export failed"), message);
+        ui::MessageBox::critical(this, tr("Export failed"), result.error);
         return;
     }
 
@@ -8142,17 +8158,9 @@ void MainWindow::exportArtifacts()
         ui::MessageBox::critical(this, tr("Export failed"), writeError);
         return;
     }
-    const auto suffix = diagnosticLines.isEmpty()
-        ? QString{}
-        : tr("\n\nDiagnostics:\n%1").arg(diagnosticLines.join(QLatin1Char('\n')));
-    const auto message = tr("Generated SystemVerilog, SVA, cocotb, SVG, PNG, PDF, and WaveDrom JSON in:\n%1%2")
-        .arg(directory, suffix);
-    if (!diagnosticLines.isEmpty()) {
-        ui::MessageBox::information(this, tr("Export complete"), message);
-    } else {
-        statusBar()->showMessage(message, 8'000);
-        ui::notify(this, ui::Notice::Success, tr("Export complete"), message);
-    }
+    const auto message = tr("Saved SVG and PNG images to %1").arg(directory);
+    statusBar()->showMessage(message, 8'000);
+    ui::notify(this, ui::Notice::Success, tr("Export complete"), message);
 }
 
 void MainWindow::importTrace()
@@ -9455,7 +9463,9 @@ void MainWindow::startAutosave()
     autosavePending_ = false;
     const auto generation = autosaveGeneration_;
     auto snapshot = project_;
-    const auto path = autosavePathForProject(projectFile_);
+    addRecoveryBaseRevision(snapshot);
+    const auto path = autosavePathForProject(projectFile_, recoveryScope_);
+    if (path.isEmpty()) return;
     const auto directory = QFileInfo(path).absolutePath();
     if (!QDir().mkpath(directory)) {
         statusBar()->showMessage(
@@ -9548,7 +9558,8 @@ void MainWindow::createActions()
         tr("&Export…"),
         this,
         &MainWindow::exportArtifacts);
-    exportAction_->setToolTip(tr("Generate verification code and document waveform artifacts"));
+    exportAction_->setObjectName(QStringLiteral("ExportImagesAction"));
+    exportAction_->setToolTip(tr("Export SVG and PNG images using the current waveform style"));
     fileMenu->addSeparator();
     fileMenu->addAction(tr("E&xit"), QKeySequence::Quit, this, &QWidget::close);
 
@@ -12151,8 +12162,8 @@ void MainWindow::updateWindowTitle()
 
 bool MainWindow::loadFromPath(const QString& path, const bool preferRecovery, QString* automationError, const QString& expectedSha256)
 {
-    const auto selectedPath = preferRecovery
-        ? preferredProjectLoadPath(path)
+    const auto selectedPath = preferRecovery || path.endsWith(QStringLiteral(".autosave"), Qt::CaseInsensitive)
+        ? preferredProjectLoadPath(path, recoveryScope_)
         : path;
     QByteArray contents;
     const auto readRevision = projectFileRevision(selectedPath, &contents);
@@ -12186,8 +12197,8 @@ bool MainWindow::loadFromPath(const QString& path, const bool preferRecovery, QS
         QStringLiteral(".autosave"),
         Qt::CaseInsensitive);
     recoveryLoaded_ = recoveredSnapshot;
-    projectFile_ = projectPathForLoadedFile(selectedPath);
-    loadedProjectRevision_ = recoveredSnapshot ? projectFileRevision(projectFile_) : readRevision;
+    projectFile_ = recoveredSnapshot ? snapshotOrigin(selectedPath).projectPath : selectedPath;
+    loadedProjectRevision_ = recoveredSnapshot ? readRecoveryBaseRevision(project_, projectFile_) : readRevision;
     activeScenarioIndex_ = rememberedActiveScenarioIndex().value_or(
         std::size_t{0});
     if (!projectFile_.isEmpty() && QFileInfo(projectFile_).isFile()) {
@@ -12224,6 +12235,7 @@ bool MainWindow::loadFromPath(const QString& path, const bool preferRecovery, QS
     if (compareTraceCanvas_) compareTraceCanvas_->hide();
     invalidateCompareResult();
     resetProjectFileMonitoring();
+    if (recoveredSnapshot && !recoveryScope_.isEmpty()) scheduleExternalProjectInspection();
     if (dirty_) scheduleAutosave();
     return true;
 }
@@ -12347,8 +12359,8 @@ bool MainWindow::writeToPath(const QString& path, QString* automationError)
     autosavePending_ = false;
 
     QString cleanupError;
-    const auto removeRecoverySnapshot = [&cleanupError](const QString& projectPath) {
-        const auto snapshotPath = autosavePathForProject(projectPath);
+    const auto removeRecoverySnapshot = [this, &cleanupError](const QString& projectPath) {
+        const auto snapshotPath = autosavePathForProject(projectPath, recoveryScope_);
         if (snapshotPath.isEmpty()
             || !QFileInfo::exists(snapshotPath)
             || QFile::remove(snapshotPath)) {
@@ -12376,7 +12388,7 @@ bool MainWindow::writeToPath(const QString& path, QString* automationError)
 
 void MainWindow::isolateAbandonedRecoverySnapshotsAfterReload()
 {
-    const auto snapshotPath = autosavePathForProject(projectFile_);
+    const auto snapshotPath = autosavePathForProject(projectFile_, recoveryScope_);
     if (snapshotPath.isEmpty() || !QFileInfo::exists(snapshotPath)) return;
 
     const auto timestamp = QDateTime::currentDateTimeUtc().toString(
@@ -12409,7 +12421,7 @@ bool MainWindow::discardRecoverySnapshots()
     autosavePending_ = false;
 
     std::set<QString> paths;
-    const auto currentPath = autosavePathForProject(projectFile_);
+    const auto currentPath = autosavePathForProject(projectFile_, recoveryScope_);
     if (!currentPath.isEmpty()) paths.insert(currentPath);
     const auto inFlightPath = autosaveInFlightPath_;
     if (!inFlightPath.isEmpty()) {

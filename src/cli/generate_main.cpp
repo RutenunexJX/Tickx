@@ -86,14 +86,9 @@ int main(int argc, char* argv[])
         project.scenarios.at(*scenarioIndex);
 
     wave::ExportOptions options;
-    options.pngDpi = 192;
+    options.colorScheme = wave::appearance::colorScheme(application.palette());
     const auto result =
         wave::generateArtifactBundle(project, scenario, options);
-    for (const auto& diagnostic : result.diagnostics) {
-        const auto code = wave::toString(diagnostic.code);
-        std::cerr << (diagnostic.severity == wave::Severity::Error ? "error" : "warning")
-                  << " [" << code << "] " << diagnostic.message << '\n';
-    }
     if (!result.ok()) {
         if (!result.error.isEmpty()) {
             std::cerr << result.error.toStdString() << '\n';
@@ -118,7 +113,7 @@ int main(int argc, char* argv[])
         std::cerr << writeError.toStdString() << '\n';
         return 4;
     }
-    std::cout << "Generated 7 artifacts for "
+    std::cout << "Exported SVG and PNG images for "
               << scenario.name << " (" << scenario.id << ") in "
               << QDir(outputDirectory).absolutePath().toStdString() << '\n';
     return 0;

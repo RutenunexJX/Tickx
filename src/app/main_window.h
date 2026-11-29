@@ -61,6 +61,9 @@ class TraceSignalBrowser;
 
 [[nodiscard]] WAVEWIDGETS_API QString preferredProjectLoadPath(
     const QString& requestedPath);
+[[nodiscard]] WAVEWIDGETS_API QString preferredProjectLoadPath(
+    const QString& requestedPath, const QString& recoveryScope);
+[[nodiscard]] WAVEWIDGETS_API bool isDeskGridNodeKey(const QString& key);
 [[nodiscard]] WAVEWIDGETS_API QString untitledRecoveryPath();
 
 class WAVEWIDGETS_API MainWindow final : public QMainWindow {
@@ -74,6 +77,9 @@ public:
         std::optional<std::size_t> initialScenarioIndex = std::nullopt,
         bool loadFirstTrace = false,
         QString wellenReaderExecutable = {});
+    MainWindow(Project project, QString projectFile, QWidget* parent,
+        std::optional<std::size_t> initialScenarioIndex, bool loadFirstTrace,
+        QString wellenReaderExecutable, QString recoveryScope);
     ~MainWindow() override;
 
     [[nodiscard]] const Project& project() const noexcept;
@@ -99,9 +105,11 @@ public:
     bool openSuiteProject(const QString& path);
     [[nodiscard]] QString automationSessionId() const { return automationSessionId_; }
     [[nodiscard]] QJsonObject automationSessionState() const;
+    [[nodiscard]] QJsonObject presentationState() const;
     QJsonObject executeSessionCommand(const QString& command, const QJsonObject& arguments);
 
 signals:
+    void closeAccepted();
     void initialTraceReferenceLoaded(bool success, const QString& message);
     void simulationSessionStateChanged(const QString& state);
     void simulationBatchFinished(int succeeded, int failed, int cancelled);
@@ -187,6 +195,8 @@ private:
         State state{State::Missing};
         QByteArray sha256;
     };
+    [[nodiscard]] ProjectFileRevision readRecoveryBaseRevision(Project& snapshot, const QString& physicalPath) const;
+    void addRecoveryBaseRevision(Project& snapshot) const;
 
     struct ExternalProjectChangeSummary {
         int operationCount{0};
@@ -411,6 +421,7 @@ private:
 
     Project project_;
     QString projectFile_;
+    const QString recoveryScope_;
     std::size_t activeScenarioIndex_{0};
     bool dirty_{false};
     bool recoveryLoaded_{false};

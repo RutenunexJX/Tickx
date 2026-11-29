@@ -1,28 +1,50 @@
 #include "main_window.h"
 #include "wave_canvas.h"
 #include "wave/export.h"
+#include "wave/project_io.h"
+#include <QAction>
 #include <QApplication>
+#include <QComboBox>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
+#include <QImage>
 #include <QLabel>
-#include <QProcess>
+#include <QPainter>
+#include <QPushButton>
 #include <QSettings>
+#include <QSvgRenderer>
 #include <QTemporaryDir>
 #include <QTest>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
+#include <QTimer>
+#include <algorithm>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 namespace {
-bool write(const QString& path, const QByteArray& data)
+QByteArray fileBytes(const QString& path)
 {
     QFile file(path);
-    return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
 }
+
+QImage rasterizeSvg(const QByteArray& bytes)
+{
+    QSvgRenderer renderer(bytes);
+    if (!renderer.isValid()) return {};
+    QImage image(renderer.viewBox().size(), QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    renderer.render(&painter);
+    return image;
+}
+
 wave::Project fixture(int count)
 {
     wave::Project p;
-    p.id = "pdf-regression"; p.name = "Pagination"; p.timeBase = {1000};
+    p.id = "waveform-export"; p.name = "Timing"; p.timeBase = {1000};
     wave::Scenario s; s.id = "scenario"; s.name = "Signals"; s.duration = 100;
     for (int i = 0; i < count; ++i) {
         if (i % 20 == 0) {
@@ -50,89 +72,169 @@ wave::Project fixture(int count)
 class ExportNavigationTest final : public QObject {
     Q_OBJECT
 private slots:
-    void pdfPages_data()
+    void imageAppearance_data()
     {
-        QTest::addColumn<QString>("name");
-        QTest::addColumn<int>("signalsCount");
-        QTest::addColumn<int>("rowHeight");
-        QTest::addColumn<bool>("timePages");
-        QTest::addColumn<bool>("selected");
-        QTest::newRow("short") << "short" << 3 << 52 << false << false;
-        QTest::newRow("many") << "many" << 40 << 52 << false << false;
-        QTest::newRow("time-and-lanes") << "time-and-lanes" << 26 << 52 << true << false;
-        QTest::newRow("selected-visible") << "selected-visible" << 40 << 52 << false << true;
-        QTest::newRow("tall-rows") << "tall-rows" << 12 << 120 << false << false;
-        QTest::newRow("empty") << "empty" << 0 << 52 << false << false;
+        QTest::addColumn<QString>("preset");
+        QTest::addColumn<bool>("dark");
+        const auto presets = wave::signalStylePresetIds();
+        QCOMPARE(presets.size(), 10);
+        for (const auto& preset : presets) {
+            QTest::newRow(qPrintable(preset + "-light")) << preset << false;
+            QTest::newRow(qPrintable(preset + "-dark")) << preset << true;
+        }
     }
-    void pdfPages()
+
+    void imageAppearance()
     {
-        QFETCH(QString, name); QFETCH(int, signalsCount); QFETCH(int, rowHeight);
-        QFETCH(bool, timePages); QFETCH(bool, selected);
-        if (QStringLiteral(WAVE_PDF_PYTHON).isEmpty()) QSKIP("PDF text validation needs Python with pdfplumber");
-        auto p = fixture(signalsCount);
+        QFETCH(QString, preset);
+        QFETCH(bool, dark);
+        auto p = wave::makeDemonstrationProject();
         auto& s = p.scenarios.front();
-        if (selected) for (auto& lane : s.lanes)
-            if (lane.kind != wave::LaneKind::Group)
-                lane.visible = lane.id == "signal-2" || lane.id == "signal-39";
+        wave::SignalStyleSettings settings;
+        settings.preset = preset;
+        wave::storeSignalStyleSettings(p.extensions, settings);
+        auto bus = std::find_if(s.lanes.begin(), s.lanes.end(), [](const wave::Lane& lane) {
+            return lane.kind == wave::LaneKind::Bus && !lane.segments.empty();
+        });
+        QVERIFY(bus != s.lanes.end());
+        wave::SignalStyleSettings override;
+        override.fill = QColor("#fa8911");
+        override.stroke = 3.25;
+        wave::storeSignalStyleSettings(bus->extensions, override);
         wave::ExportOptions options;
-        options.laneHeight = rowHeight;
-        if (timePages) { options.start = 10; options.end = 70; options.pdfPageSpanTicks = 30; }
-        QString error;
-        const auto bytes = wave::renderWaveformPdf(p, s, options, &error);
-        QVERIFY2(!bytes.isEmpty(), qPrintable(error));
-        QTemporaryDir temporary;
-        auto directory = qEnvironmentVariable("WAVE_ISSUE61_EVIDENCE_DIR");
-        if (directory.isEmpty()) directory = temporary.path();
-        QVERIFY(QDir().mkpath(directory));
-        const auto pdf = QDir(directory).filePath(name + ".pdf");
-        QVERIFY(write(pdf, bytes));
-        QProcess text;
-        text.start(QStringLiteral(WAVE_PDF_PYTHON), {QStringLiteral(WAVE_SOURCE_DIR "/tests/pdf_page_text.py"), pdf});
-        QVERIFY(text.waitForFinished(5000));
-        QVERIFY2(text.exitCode() == 0, text.readAllStandardError().constData());
-        const auto extracted = text.readAllStandardOutput();
-        QVERIFY(write(QDir(directory).filePath(name + ".pages.json"), extracted));
-        const auto pageData = QJsonDocument::fromJson(extracted).array();
-        QList<QStringList> pages;
-        for (const auto& value : pageData) {
-            const auto page = value.toObject();
-            QStringList words;
-            for (const auto& entry : page.value("words").toArray()) {
-                const auto item = entry.toObject();
-                const auto word = item.value("text").toString();
-                if (word.startsWith("SIGNAL_") || word.startsWith("GROUP_")) {
-                    QVERIFY(item.value("x0").toDouble() >= 0);
-                    QVERIFY(item.value("top").toDouble() >= 0);
-                    QVERIFY(item.value("x1").toDouble() <= page.value("width").toDouble());
-                    QVERIFY(item.value("bottom").toDouble() <= page.value("height").toDouble());
+        options.width = 920;
+        options.pngDpi = 96;
+        options.colorScheme = dark ? wave::WaveformColorScheme::Dark : wave::WaveformColorScheme::Light;
+        const auto result = wave::generateArtifactBundle(p, s, options);
+        QVERIFY2(result.ok(), qPrintable(result.error));
+        const auto png = QImage::fromData(result.artifacts->png, "PNG");
+        const auto svg = rasterizeSvg(result.artifacts->svg);
+        QVERIFY(!png.isNull() && !svg.isNull());
+        QCOMPARE(svg.size(), png.size());
+        const auto background = wave::resolvedSignalBackground(&p, options.colorScheme);
+        const auto signal = wave::resolvedSignalStyle(&p, *bus, options.colorScheme);
+        for (const auto& image : {svg, png}) {
+            QCOMPARE(image.pixelColor(2, 2), background.theme.canvas);
+            QCOMPARE(image.pixelColor(19, 64), background.theme.panel);
+            // These flat interiors survive vector rasterization and antialiasing.
+            bool sawFill = false, sawBand = false;
+            for (int y = 60; y < image.height()-15 && !(sawFill && sawBand); y += 2) {
+                for (int x = 195; x < image.width()-15; x += 2) {
+                    const auto pixel = image.pixelColor(x, y);
+                    sawFill |= pixel == override.fill;
+                    sawBand |= pixel == background.cycleBand;
                 }
-                words.append(word);
             }
-            pages.append(words);
+            QVERIFY(sawFill);
+            QVERIFY(sawBand);
         }
-        QVERIFY(!pages.isEmpty());
-        QStringList expected;
-        for (const auto& lane : s.lanes)
-            if (lane.visible && lane.kind != wave::LaneKind::Group)
-                expected.append(QString::fromStdString(lane.name));
-        const auto allExpected = timePages ? expected + expected : expected;
-        QStringList actual;
-        for (const auto& words : pages) {
-            for (const auto& word : words) if (word.startsWith("SIGNAL_")) actual.append(word);
-            QVERIFY(words.contains("MARKER_ALL"));
-            QVERIFY(words.contains("ns"));
+        QVERIFY(result.artifacts->svg.contains(signal.color.name().toLatin1()));
+        QVERIFY(result.artifacts->svg.contains("stroke-width=\"3.25\""));
+    }
+
+    void existingOutputDirectory()
+    {
+        const auto project = wave::makeDemonstrationProject();
+        const auto result = wave::generateArtifactBundle(project, project.scenarios.front());
+        QVERIFY2(result.ok(), qPrintable(result.error));
+        QTemporaryDir output;
+        QVERIFY(output.isValid());
+        QFile oldFile(output.filePath("scenario.pdf"));
+        QVERIFY(oldFile.open(QIODevice::WriteOnly));
+        QCOMPARE(oldFile.write("previous export"), 15);
+        oldFile.close();
+        QString error;
+        QVERIFY(wave::writeArtifactBundleAtomic(*result.artifacts, output.path(), "scenario", &error));
+        QCOMPARE(fileBytes(oldFile.fileName()), QByteArray("previous export"));
+
+#ifdef Q_OS_WIN
+        const auto pngPath = output.filePath("scenario.png");
+        const auto locked = CreateFileW(reinterpret_cast<LPCWSTR>(pngPath.utf16()), GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        QVERIFY(locked != INVALID_HANDLE_VALUE);
+        const wave::ArtifactBundle replacement{QByteArray("replacement SVG"), QByteArray("replacement PNG")};
+        const bool replaced = wave::writeArtifactBundleAtomic(replacement, output.path(), "scenario", &error);
+        CloseHandle(locked);
+        QVERIFY(!replaced);
+        QCOMPARE(fileBytes(output.filePath("scenario.svg")), result.artifacts->svg);
+        QCOMPARE(fileBytes(pngPath), result.artifacts->png);
+#endif
+
+        QFile previousSvg(output.filePath("blocked.svg"));
+        QVERIFY(previousSvg.open(QIODevice::WriteOnly));
+        QCOMPARE(previousSvg.write("existing image"), 14);
+        previousSvg.close();
+        QVERIFY(QDir(output.path()).mkdir("blocked.png"));
+        QVERIFY(!wave::writeArtifactBundleAtomic(*result.artifacts, output.path(), "blocked", &error));
+        QVERIFY(!error.isEmpty());
+        QCOMPARE(fileBytes(previousSvg.fileName()), QByteArray("existing image"));
+    }
+
+    void exportFromCurrentEditorStyle()
+    {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const auto project = wave::makeDemonstrationProject();
+        const QString projectPath = temporary.filePath("original.wave.json");
+        QVERIFY(wave::saveProjectFileAtomic(project, projectPath));
+        const auto originalFile = fileBytes(projectPath);
+        wave::MainWindow window(project, projectPath);
+        window.resize(1100, 700);
+        window.show();
+        auto* canvas = window.findChild<wave::WaveCanvas*>();
+        auto* styles = window.findChild<QAction*>("SignalStyleDefaultsAction");
+        auto* exportImages = window.findChild<QAction*>("ExportImagesAction");
+        QVERIFY(canvas && styles && exportImages);
+        const auto evidence = qEnvironmentVariable("TICKX_IMAGE_EXPORT_EVIDENCE");
+        for (const auto& preset : wave::signalStylePresetIds()) {
+            bool styleAccepted = false;
+            QTimer::singleShot(0, &window, [&] {
+                auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if (!dialog) return;
+                auto* combo = dialog->findChild<QComboBox*>("SignalStylePreset");
+                auto* buttons = dialog->findChild<QDialogButtonBox*>();
+                if (!combo || !buttons || combo->findData(preset) < 0) { dialog->reject(); return; }
+                combo->setCurrentIndex(combo->findData(preset));
+                styleAccepted = true;
+                buttons->button(QDialogButtonBox::Ok)->click();
+            });
+            styles->trigger();
+            QVERIFY2(styleAccepted, qPrintable(preset));
+            QCOMPARE(wave::signalStyleSettings(window.project().extensions).preset, preset);
+            const QDir output(evidence.isEmpty() ? temporary.filePath(preset) : QDir(evidence).filePath(preset));
+            QVERIFY(QDir().mkpath(output.absolutePath()));
+            bool directoryAccepted = false;
+            QTimer::singleShot(0, &window, [&] {
+                auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if (!dialog) return;
+                auto* buttons = dialog->findChild<QDialogButtonBox*>();
+                if (dialog->objectName() != "ExportOptionsDialog" || !buttons) { dialog->reject(); return; }
+                QTimer::singleShot(0, &window, [&] {
+                    auto* active = QApplication::activeModalWidget();
+                    if (auto* picker = qobject_cast<QFileDialog*>(active)) {
+                        picker->setDirectory(output.absolutePath());
+                        picker->selectFile(output.absolutePath());
+                        directoryAccepted = QMetaObject::invokeMethod(picker, "accept");
+                    } else if (active) active->close();
+                });
+                buttons->button(QDialogButtonBox::Ok)->click();
+            });
+            exportImages->trigger();
+            QVERIFY(directoryAccepted);
+            QCOMPARE(output.entryList(QDir::Files, QDir::Name),
+                     QStringList({"Request_acknowledge.png", "Request_acknowledge.svg"}));
+            const QImage png(output.filePath("Request_acknowledge.png"));
+            const auto svg = rasterizeSvg(fileBytes(output.filePath("Request_acknowledge.svg")));
+            const auto expected = wave::resolvedSignalBackground(
+                &window.project(), wave::waveformColorScheme(canvas->palette())).theme.canvas;
+            QVERIFY(!svg.isNull() && !png.isNull());
+            QCOMPARE(png.pixelColor(2, 2), expected);
+            QCOMPARE(svg.pixelColor(2, 2), expected);
+            QCOMPARE(png.width(), svg.width()*2);
+            QCOMPARE(fileBytes(projectPath), originalFile);
+            if (!evidence.isEmpty() && preset == "blueprint")
+                QVERIFY(window.grab().save(QDir(evidence).filePath("blueprint-editor.png")));
         }
-        QCOMPARE(actual, allExpected);
-        if (!expected.isEmpty()) {
-            QVERIFY(pages.front().contains("GROUP_0"));
-            if (signalsCount > 20) {
-                bool groupPresent = false;
-                for (const auto& words : pages) groupPresent |= words.contains("GROUP_1");
-                QVERIFY(groupPresent);
-            }
-        }
-        if (signalsCount <= 3 || selected) QCOMPARE(pages.size(), 1);
-        if (signalsCount >= 26 && !selected) QVERIFY(pages.size() > (timePages ? 2 : 1));
     }
 
     void edgeFeedback()
@@ -181,6 +283,7 @@ int main(int argc, char** argv)
     qputenv("WAVEWORKBENCH_RECOVERY_DIR", (profile.path() + "/recovery").toUtf8());
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, profile.path());
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication app(argc, argv);
     QApplication::setQuitOnLastWindowClosed(false);
     ExportNavigationTest test;

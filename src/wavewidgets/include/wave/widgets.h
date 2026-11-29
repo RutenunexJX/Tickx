@@ -17,6 +17,7 @@ inline constexpr const char* kWavePreviewPayloadContract = "wave-preview/v1";
 inline constexpr const char* kStimulusEditorContract = "wave-workbench.stimulus-editor/v1";
 
 inline constexpr const char* kWaveEditorContract = "wave-workbench.wave-editor/v1";
+inline constexpr const char* kWaveEditorStyleCapability = "wave-style/v1";
 using WaveEditorCallback = void (*)(void* context, const char* eventJson, std::size_t size);
 
 class WaveCanvas;

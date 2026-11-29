@@ -1,5 +1,8 @@
 #include "main_window.h"
 #include "application_identity.h"
+#ifdef Q_OS_WIN
+#include "deskgrid_session.h"
+#endif
 #ifdef WAVEWORKBENCH_HAS_SUITEAPP
 #include "suite_integration.h"
 #include <suiteapp/runtime.h>
@@ -113,6 +116,8 @@ int main(int argc, char* argv[])
     bool simulationStopSmoke = false;
     bool compareMode = false;
     QString projectPath;
+    QString deskGridEndpoint;
+    QString deskGridNode;
     QString screenshotPath;
     QString laneDialogScreenshotPath;
     QString editMenuScreenshotPath;
@@ -152,7 +157,26 @@ int main(int argc, char* argv[])
     QString fileConflictSmokePath;
     for (int index = 1; index < argc; ++index) {
         const auto argument = application.arguments().at(index);
+        if (argument.startsWith(QStringLiteral("--deskgrid-node="))) {
+            if (!deskGridNode.isEmpty()) return 2;
+            deskGridNode = argument.sliced(QStringLiteral("--deskgrid-node=").size());
+            if (!wave::isDeskGridNodeKey(deskGridNode)) return 2;
+            continue;
+        }
         if (argument.startsWith("--settings-dir=") || argument.startsWith("--suite-runtime=")) continue;
+        if (argument == QStringLiteral("--deskgrid-session")) {
+#ifdef Q_OS_WIN
+            if (!deskGridEndpoint.isEmpty() || ++index >= argc) return 2;
+            deskGridEndpoint = application.arguments().at(index);
+            if (deskGridEndpoint.isEmpty() || deskGridEndpoint.size() > 200
+                || deskGridEndpoint.contains(QLatin1Char('/')) || deskGridEndpoint.contains(QLatin1Char('\\')))
+                return 2;
+            continue;
+#else
+            qCritical() << "DeskGrid sessions require Windows.";
+            return 2;
+#endif
+        }
         if (argument == QStringLiteral("--smoke-test")) {
             smokeTest = true;
         } else if (argument == QStringLiteral("--load-first-trace")) {
@@ -281,6 +305,24 @@ int main(int argc, char* argv[])
     }
 
     std::optional<wave::LaunchRequest> launchRequest;
+#ifdef Q_OS_WIN
+    if (deskGridEndpoint.isEmpty() != deskGridNode.isEmpty()) {
+        if (!deskGridEndpoint.isEmpty())
+            wave::DeskGridSession::reportOpenError(deskGridEndpoint, QObject::tr("The fishbone node is missing its draft identity."));
+        return 2;
+    }
+    if (!deskGridEndpoint.isEmpty() && (projectPath.isEmpty() || !uriText.isEmpty())) {
+        wave::DeskGridSession::reportOpenError(deskGridEndpoint, QObject::tr("Choose a Tickx project file."));
+        return 2;
+    }
+    if (!deskGridNode.isEmpty() && !wave::DeskGridSession::reserveNode(deskGridNode)) {
+        wave::DeskGridSession::reportOpenError(deskGridEndpoint,
+            QObject::tr("This fishbone node is already open in Tickx. Finish that session, then retry."));
+        return 2;
+    }
+#else
+    if (!deskGridNode.isEmpty()) return 2;
+#endif
     if (!uriText.isEmpty()) {
         const auto parsed = wave::parseWaveWorkbenchUri(QUrl(uriText));
         if (!parsed.ok()) {
@@ -328,7 +370,7 @@ int main(int argc, char* argv[])
         && uriText.isEmpty()
         && !compareMode
         && !automationMode) {
-        projectPath = wave::preferredProjectLoadPath({});
+        projectPath = wave::preferredProjectLoadPath({}, deskGridNode);
     }
     auto project = wave::makeDemonstrationProject();
     if (fileConflictSmoke) {
@@ -378,9 +420,15 @@ int main(int argc, char* argv[])
         project.scenarios.push_back(std::move(scenario));
     }
     if (!projectPath.isEmpty()) {
-        projectPath = wave::preferredProjectLoadPath(projectPath);
+        projectPath = wave::preferredProjectLoadPath(projectPath, deskGridNode);
         const auto loadResult = wave::loadProjectFile(projectPath);
         if (!loadResult.ok()) {
+#ifdef Q_OS_WIN
+            if (!deskGridEndpoint.isEmpty()) {
+                wave::DeskGridSession::reportOpenError(deskGridEndpoint, loadResult.error);
+                return 2;
+            }
+#endif
             if (smokeTest) {
                 qCritical().noquote() << loadResult.error;
                 return 2;
@@ -629,13 +677,20 @@ int main(int argc, char* argv[])
         initialScenarioIndex = std::size_t{1};
     }
 
+    if (!deskGridEndpoint.isEmpty()) application.setProperty("waveworkbench.hostedWindow", true);
     wave::MainWindow window(
         std::move(project),
         autosaveSmokePath.isEmpty() ? projectPath : autosaveSmokePath,
         nullptr,
         initialScenarioIndex,
-        loadFirstTrace);
+        loadFirstTrace, {}, deskGridNode);
+#ifdef Q_OS_WIN
+    std::unique_ptr<wave::DeskGridSession> deskGridSession;
+    if (!deskGridEndpoint.isEmpty()) deskGridSession = std::make_unique<wave::DeskGridSession>(window, deskGridEndpoint);
+    else window.show();
+#else
     window.show();
+#endif
 #ifdef WAVEWORKBENCH_HAS_SUITEAPP
     wave::WaveSuiteIntegration suiteIntegration(&window, &application);
     QTimer::singleShot(0, &application, [&suiteIntegration, suiteRuntimeEndpoint]() {
@@ -4034,14 +4089,12 @@ int main(int argc, char* argv[])
                 }
 
                 bool invalidExportRangeRetained = false;
-                bool invalidPdfSpanRetained = false;
                 bool exportDirectoryReached = false;
                 QTimer::singleShot(
                     0,
                     &application,
                     [&application,
                      &invalidExportRangeRetained,
-                     &invalidPdfSpanRetained,
                      &exportDirectoryReached] {
                         auto* dialog = qobject_cast<QDialog*>(
                             QApplication::activeModalWidget());
@@ -4061,8 +4114,6 @@ int main(int argc, char* argv[])
                             QStringLiteral("ExportLogicalWidthSpin"));
                         auto* dpi = dialog->findChild<QSpinBox*>(
                             QStringLiteral("ExportPngDpiSpin"));
-                        auto* pdfSpan = dialog->findChild<QLineEdit*>(
-                            QStringLiteral("ExportPdfSpanEdit"));
                         auto* relations = dialog->findChild<QCheckBox*>(
                             QStringLiteral("ExportRelationsCheck"));
                         auto* markers = dialog->findChild<QCheckBox*>(
@@ -4074,7 +4125,7 @@ int main(int argc, char* argv[])
                             ? buttons->button(QDialogButtonBox::Ok)
                             : nullptr;
                         if (!scope || !start || !end || !width || !dpi
-                            || !pdfSpan || !relations || !markers
+                            || !relations || !markers
                             || !annotations || !ok) {
                             dialog->reject();
                             return;
@@ -4085,7 +4136,6 @@ int main(int argc, char* argv[])
                         end->setText(QStringLiteral("40 ns"));
                         width->setValue(2048);
                         dpi->setValue(144);
-                        pdfSpan->setText(QStringLiteral("25 ns"));
                         relations->setChecked(false);
                         markers->setChecked(true);
                         annotations->setChecked(false);
@@ -4100,13 +4150,11 @@ int main(int argc, char* argv[])
                              end,
                              width,
                              dpi,
-                             pdfSpan,
                              relations,
                              markers,
                              annotations,
                              ok,
                              &invalidExportRangeRetained,
-                             &invalidPdfSpanRetained,
                              &exportDirectoryReached] {
                                 auto* active = QApplication::activeModalWidget();
                                 if (auto* warning = qobject_cast<QMessageBox*>(
@@ -4134,75 +4182,13 @@ int main(int argc, char* argv[])
                                 }
                                 invalidExportRangeRetained = true;
                                 end->setText(QStringLiteral("120.5 ns"));
-                                pdfSpan->setText(QStringLiteral("-1 tick"));
-
-                                QTimer::singleShot(
-                                    0,
-                                    &application,
-                                    [&application,
-                                     dialog,
-                                     scope,
-                                     start,
-                                     end,
-                                     width,
-                                     dpi,
-                                     pdfSpan,
-                                     relations,
-                                     markers,
-                                     annotations,
-                                     ok,
-                                     &invalidPdfSpanRetained,
-                                     &exportDirectoryReached] {
-                                        auto* active = QApplication::activeModalWidget();
-                                        if (auto* warning = qobject_cast<QMessageBox*>(
-                                                active)) {
-                                            warning->accept();
-                                            return;
-                                        }
-                                        auto* error = dialog->findChild<QLabel*>(
-                                            QStringLiteral("ExportOptionsError"));
-                                        if (active != dialog
-                                            || !error
-                                            || !error->isVisible()
-                                            || !error->text().contains(
-                                                QStringLiteral("non-negative"))
-                                            || scope->currentData().toString()
-                                                != QStringLiteral("range")
-                                            || start->text() != QStringLiteral("80 ns")
-                                            || end->text() != QStringLiteral("120.5 ns")
-                                            || pdfSpan->text() != QStringLiteral("-1 tick")
-                                            || !pdfSpan->hasFocus()
-                                            || width->value() != 2048
-                                            || dpi->value() != 144
-                                            || relations->isChecked()
-                                            || !markers->isChecked()
-                                            || annotations->isChecked()) {
-                                            dialog->reject();
-                                            return;
-                                        }
-                                        invalidPdfSpanRetained = true;
-                                        pdfSpan->setText(QStringLiteral("25.5 ns"));
-                                        QTimer::singleShot(
-                                            0,
-                                            &application,
-                                            [&exportDirectoryReached] {
-                                                auto* active =
-                                                    QApplication::activeModalWidget();
-                                                if (auto* fileDialog =
-                                                        qobject_cast<QFileDialog*>(
-                                                            active)) {
-                                                    exportDirectoryReached = true;
-                                                    fileDialog->reject();
-                                                } else if (auto* warning =
-                                                               qobject_cast<QMessageBox*>(
-                                                                   active)) {
-                                                    warning->accept();
-                                                } else if (active) {
-                                                    active->close();
-                                                }
-                                            });
-                                        ok->click();
-                                    });
+                                QTimer::singleShot(0, &application, [&exportDirectoryReached] {
+                                    auto* active = QApplication::activeModalWidget();
+                                    if (auto* picker = qobject_cast<QFileDialog*>(active)) {
+                                        exportDirectoryReached = true;
+                                        picker->reject();
+                                    } else if (active) active->close();
+                                });
                                 ok->click();
                             });
                         ok->click();
@@ -4214,11 +4200,10 @@ int main(int argc, char* argv[])
                 QCoreApplication::processEvents();
                 if (!exportInvoked
                     || !invalidExportRangeRetained
-                    || !invalidPdfSpanRetained
                     || !exportDirectoryReached
                     || QApplication::activeModalWidget()) {
                     fail(QStringLiteral(
-                        "Export options did not retain invalid range/PDF drafts in place"));
+                        "Export options did not retain an invalid time range in place"));
                     return;
                 }
 

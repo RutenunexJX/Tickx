@@ -1080,13 +1080,22 @@ private slots:
         connect(&guard,&QTimer::timeout,&window,[] {
             if (auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget())) dialog->reject();
         });
-        QTimer::singleShot(0,&window,[&] {
-            auto* dialog=qobject_cast<QMessageBox*>(QApplication::activeModalWidget()); QVERIFY(dialog);
-            auto* cancel=dialog->button(QMessageBox::Cancel); QVERIFY(cancel);
-            cancel->click(); cancelled=true;
+        QTimer answer;
+        connect(&answer, &QTimer::timeout, &window, [&] {
+            auto* dialog = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            auto* cancel = dialog->button(QMessageBox::Cancel);
+            if (!cancel) return;
+            answer.stop();
+            cancel->click();
+            cancelled = true;
         });
-        guard.start(3000); close->click(); guard.stop();
-        QVERIFY(cancelled); QVERIFY(window.isVisible()); QVERIFY(window.project()==before);
+        answer.start(10);
+        guard.start(3000);
+        close->click();
+        QTRY_VERIFY_WITH_TIMEOUT(cancelled, 3500);
+        guard.stop();
+        QVERIFY(window.isVisible()); QVERIFY(window.project()==before);
         QVERIFY(window.windowTitle().contains('*'));
     }
 };

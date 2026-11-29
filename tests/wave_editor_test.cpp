@@ -2,8 +2,11 @@
 #include "wave/project_io.h"
 #include "wave_canvas.h"
 #include "main_window.h"
+#include "signal_style.h"
 #include "ui_controls.h"
 #include <QAction>
+#include <QAbstractItemView>
+#include <QComboBox>
 #include <QApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -15,12 +18,17 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
+#include <QPointer>
+#include <QSaveFile>
 #include <QScrollBar>
+#include <QScreen>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
 #include <QToolButton>
+#include <QToolBar>
+#include <QLabel>
 #include <QVBoxLayout>
 #include <memory>
 #include <stdexcept>
@@ -72,7 +80,8 @@ void type(QLineEdit* edit, const QString& text)
     if (!edit) throw std::runtime_error("Missing inline editor");
     edit->setFocus();
     edit->selectAll();
-    QTest::keyClicks(edit, text);
+    if (text.isEmpty()) QTest::keyClick(edit, Qt::Key_Backspace);
+    else QTest::keyClicks(edit, text);
 }
 void add(QWidget* editor, const char* button, const QString& name, const QString& parameter = {})
 {
@@ -120,6 +129,41 @@ void capture(QWidget* widget, const QString& name)
     if (directory.isEmpty()) return;
     QDir().mkpath(directory);
     if (!widget->grab().save(directory + "/" + name + ".png")) throw std::runtime_error("Could not save screenshot");
+}
+
+QDialog* openStyle(QWidget* editor)
+{
+    action(editor, "wave-style");
+    QTest::qWait(25);
+    auto* dialog = editor->findChild<QDialog*>("SignalStyleDefaultsDialog");
+    if (!dialog || !dialog->isVisible()) throw std::runtime_error("Missing style dialog");
+    return dialog;
+}
+void chooseStyle(QDialog* dialog, const QString& id)
+{
+    auto* combo = dialog->findChild<QComboBox*>("SignalStylePreset");
+    if (!combo || combo->findData(id) < 0) throw std::runtime_error("Missing style preset");
+    QTest::mouseClick(combo, Qt::LeftButton);
+    QTest::qWait(20);
+    if (!combo->view()->isVisible()) throw std::runtime_error("Style preset popup did not open");
+    QTest::keyClick(combo->view(), Qt::Key_Home);
+    for (int i = 0; i < combo->findData(id); ++i) QTest::keyClick(combo->view(), Qt::Key_Down);
+    QTest::keyClick(combo->view(), Qt::Key_Return);
+    if (combo->currentData().toString() != id) throw std::runtime_error("Style selection failed");
+    QTest::qWait(20);
+}
+void finishStyle(QDialog* dialog, bool accept)
+{
+    auto* buttons = dialog->findChild<QDialogButtonBox*>();
+    QTest::mouseClick(buttons->button(accept ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel), Qt::LeftButton);
+    QTest::qWait(20);
+}
+void threeSignals(QWidget* editor)
+{
+    configure(editor, {{"mode", "edit"}});
+    add(editor, "CanvasAddClockButton", "clk", "10 ns");
+    add(editor, "CanvasAddBitButton", "bit");
+    add(editor, "CanvasAddBusButton", "bus", "8");
 }
 }
 
@@ -376,6 +420,319 @@ private slots:
         clockAction->trigger();
         QCOMPARE(project(editor.get()).clockDomains.front().phase, wave::Tick(2'000));
         QCOMPARE(project(editor.get()).clockDomains.front().dutyCycle.denominator, std::int64_t(3));
+    }
+    void styleTransactionsAndValidation()
+    {
+        auto editor = create();
+        configure(editor.get(), {{"mode", "edit"}});
+        const auto legacy = snapshot(editor.get());
+        finishStyle(openStyle(editor.get()), true);
+        QCOMPARE(snapshot(editor.get()), legacy);
+        QVERIFY(!state(editor.get()).value("canUndo").toBool());
+        QCOMPARE(state(editor.get()).value("revision").toString(), QString("0"));
+        threeSignals(editor.get());
+        auto original = project(editor.get());
+        original.extensions["vendor.keep"] = R"({"version":2,"value":[1,2]})";
+        original.extensions["waveWorkbench.signalAppearance"] = R"({"future":{"token":7}})";
+        wave::SignalStyleSettings override;
+        override.preset = "academic"; override.palette = "signal";
+        override.stroke = 2.75; override.fill = QColor("#123456");
+        wave::storeSignalStyleSettings(original.scenarios.front().lanes[2].extensions, override);
+        sync(editor.get(), wave::serializeProject(original));
+        original = project(editor.get());
+        auto* view = canvas(editor.get());
+        view->goToTick(12'000);
+        const auto laneId = QString::fromStdString(original.scenarios.front().lanes[1].id);
+        view->selectLaneHeaders({laneId}, laneId);
+        QVERIFY(view->setVisibleTimeRange(5'000, 45'000));
+        const auto beforeView = state(editor.get()).value("view").toObject();
+        const auto before = snapshot(editor.get());
+        Events events;
+        listen(editor.get(), events);
+        QVERIFY(state(editor.get()).value("capabilities").toArray().contains("wave-style/v1"));
+        QVERIFY(editor->property("wavewidgets.capabilities").toStringList().contains("wave-style/v1"));
+
+        auto* entry = editor->findChild<QAction*>("waveEditorStyle");
+        auto* bar = editor->findChild<QToolBar*>("waveEditorTools");
+        QVERIFY(entry && entry->isEnabled());
+        QVERIFY(entry->shortcut().isEmpty());
+        auto* button = qobject_cast<QToolButton*>(bar->widgetForAction(entry));
+        QVERIFY(button && button->isVisible());
+        QCOMPARE(button->toolButtonStyle(), Qt::ToolButtonTextBesideIcon);
+        QTest::mouseClick(button, Qt::LeftButton);
+        QTest::qWait(25);
+        auto* dialog = editor->findChild<QDialog*>("SignalStyleDefaultsDialog");
+        QVERIFY(dialog && dialog->isVisible());
+        QVERIFY(!dialog->findChild<QComboBox*>("SignalStyleEdge")->isVisible());
+        finishStyle(dialog, true);
+        QCOMPARE(snapshot(editor.get()), before);
+        QCOMPARE(events.changed, 0);
+
+        dialog = openStyle(editor.get());
+        const auto initialPreview = dialog->findChild<wave::WaveCanvas*>()->viewport()->grab().toImage();
+        chooseStyle(dialog, "blueprint");
+        QVERIFY(dialog->findChild<wave::WaveCanvas*>()->viewport()->grab().toImage() != initialPreview);
+        capture(dialog, "style-blueprint-preview");
+        std::size_t needed{};
+        QVERIFY(wavewidgets_wave_editor_project_v1(editor.get(), nullptr, 0, &needed, error, sizeof error) != 0);
+        QVERIFY(QByteArray(error).contains("dialog"));
+        QVERIFY(wavewidgets_sync_wave_editor_v1(editor.get(), before.constData(),
+            static_cast<std::size_t>(before.size()), error, sizeof error) != 0);
+        QCOMPARE(events.changed, 0);
+        finishStyle(dialog, false);
+        QCOMPARE(snapshot(editor.get()), before);
+        QCOMPARE(events.changed, 0);
+
+        dialog = openStyle(editor.get());
+        chooseStyle(dialog, "blueprint");
+        auto* details = dialog->findChild<QToolButton*>("SignalStyleDetails");
+        QTest::mouseClick(details, Qt::LeftButton);
+        QVERIFY(dialog->findChild<QComboBox*>("SignalStyleEdge")->isVisible());
+        type(dialog->findChild<QLineEdit*>("SignalStyleFill"), "invalid-color");
+        finishStyle(dialog, true);
+        QVERIFY(dialog->isVisible());
+        QVERIFY(dialog->findChild<QLabel*>("SignalStyleError")->isVisible());
+        QCOMPARE(events.changed, 0);
+        type(dialog->findChild<QLineEdit*>("SignalStyleFill"), "");
+        finishStyle(dialog, true);
+        QCOMPARE(events.changed, 1);
+        const auto blueprint = snapshot(editor.get());
+        auto after = project(editor.get());
+        QCOMPARE(wave::signalStyleSettings(after.extensions).preset, QString("blueprint"));
+        QCOMPARE(after.extensions.at("vendor.keep"), original.extensions.at("vendor.keep"));
+        const auto styleJson = QJsonDocument::fromJson(
+            QByteArray::fromStdString(after.extensions.at("waveWorkbench.signalAppearance"))).object();
+        QCOMPARE(styleJson.value("future").toObject().value("token").toInt(), 7);
+        const auto laneStyle = wave::resolvedSignalStyle(&after, after.scenarios.front().lanes[2],
+            wave::WaveformColorScheme::Light);
+        QCOMPARE(laneStyle.color, QColor(QString::fromStdString(original.scenarios.front().lanes[2].color)));
+        QCOMPARE(laneStyle.fill, QColor("#123456"));
+        QCOMPARE(laneStyle.stroke, 2.75);
+        QVERIFY(laneStyle.trapezoid);
+        after.extensions = original.extensions;
+        QVERIFY(after == original);
+        QCOMPARE(state(editor.get()).value("view").toObject(), beforeView);
+        QCOMPARE(events.snapshots.last(), blueprint);
+
+        finishStyle(openStyle(editor.get()), true);
+        QCOMPARE(events.changed, 1);
+        QCOMPARE(snapshot(editor.get()), blueprint);
+        dialog = openStyle(editor.get());
+        chooseStyle(dialog, "paper");
+        finishStyle(dialog, true);
+        const auto paper = snapshot(editor.get());
+        QCOMPARE(events.changed, 2);
+        action(editor.get(), "undo");
+        QCOMPARE(snapshot(editor.get()), blueprint);
+        action(editor.get(), "redo");
+        QCOMPARE(snapshot(editor.get()), paper);
+        QCOMPARE(events.changed, 4);
+        configure(editor.get(), {{"mode", "preview"}});
+        QVERIFY(!entry->isEnabled());
+        QVERIFY(wavewidgets_wave_editor_action_v1(editor.get(), "wave-style", error, sizeof error) != 0);
+        configure(editor.get(), {{"mode", "edit"}, {"readOnly", true}});
+        QVERIFY(!entry->isEnabled());
+        QVERIFY(wavewidgets_wave_editor_action_v1(editor.get(), "wave-style", error, sizeof error) != 0);
+        QCOMPARE(snapshot(editor.get()), paper);
+        QCOMPARE(state(editor.get()).value("view").toObject(), beforeView);
+    }
+    void styleHostHistoryAndPersistence()
+    {
+        auto first = create();
+        configure(first.get(), {{"historyOwner", "host"}});
+        threeSignals(first.get());
+        const auto before = snapshot(first.get());
+        auto second = create(before);
+        auto independent = create(before);
+        configure(second.get(), {{"historyOwner", "host"}});
+        Events events, echoes;
+        listen(first.get(), events);
+        listen(second.get(), echoes);
+        auto* dialog = openStyle(first.get());
+        chooseStyle(dialog, "blueprint");
+        finishStyle(dialog, true);
+        const auto styled = snapshot(first.get());
+        QCOMPARE(events.changed, 1);
+        QCOMPARE(events.snapshots.last(), styled);
+        sync(first.get(), styled);
+        sync(second.get(), styled);
+        QCOMPARE(events.changed, 1);
+        QCOMPARE(echoes.changed, 0);
+        QCOMPARE(snapshot(second.get()), styled);
+        QCOMPARE(snapshot(independent.get()), before);
+
+        configure(first.get(), {{"canUndo", true}});
+        action(first.get(), "undo");
+        QCOMPARE(events.undo, 1);
+        QCOMPARE(events.changed, 1);
+        QCOMPARE(snapshot(first.get()), styled);
+        sync(first.get(), before);
+        sync(second.get(), before);
+        configure(first.get(), {{"canUndo", false}, {"canRedo", true}});
+        action(first.get(), "redo");
+        QCOMPARE(events.redo, 1);
+        QCOMPARE(events.changed, 1);
+        sync(first.get(), styled);
+        sync(second.get(), styled);
+        auto copied = create(styled);
+        configure(copied.get(), {{"mode", "edit"}});
+        dialog = openStyle(copied.get());
+        chooseStyle(dialog, "paper");
+        finishStyle(dialog, true);
+        QCOMPARE(wave::signalStyleSettings(project(copied.get()).extensions).preset, QString("paper"));
+        QCOMPARE(snapshot(first.get()), styled);
+        QCOMPARE(snapshot(second.get()), styled);
+
+        // A simulated host write failure retains the component's committed snapshot for retry.
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QSaveFile failed(directory.path() + "/missing/wave.json");
+        QVERIFY(!failed.open(QIODevice::WriteOnly));
+        QCOMPARE(snapshot(first.get()), styled);
+        QSaveFile saved(directory.path() + "/wave.json");
+        QVERIFY(saved.open(QIODevice::WriteOnly));
+        QCOMPARE(saved.write(snapshot(first.get())), styled.size());
+        QVERIFY(saved.commit());
+        QFile file(directory.path() + "/wave.json");
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        auto reopened = create(file.readAll());
+        QCOMPARE(snapshot(reopened.get()), styled);
+
+        const auto view = state(first.get()).value("view").toObject();
+        auto* originalCanvas = canvas(first.get());
+        configure(first.get(), {{"mode", "preview"}, {"theme", "dark"}});
+        configure(first.get(), {{"mode", "edit"}, {"theme", "light"}});
+        QWidget detached;
+        first->setParent(&detached);
+        detached.resize(800, 440);
+        detached.show();
+        first->show();
+        QTest::qWait(20);
+        first->setParent(nullptr);
+        first->show();
+        QTest::qWait(20);
+        QCOMPARE(canvas(first.get()), originalCanvas);
+        QCOMPARE(snapshot(first.get()), styled);
+        QCOMPARE(state(first.get()).value("view").toObject(), view);
+        QCOMPARE(events.changed, 1);
+    }
+    void styleDialogLifecycle()
+    {
+        auto editor = create();
+        configure(editor.get(), {{"mode", "edit"}});
+        Events events;
+        listen(editor.get(), events);
+        const auto before = snapshot(editor.get());
+        auto* dialog = openStyle(editor.get());
+        chooseStyle(dialog, "paper");
+        const auto config = QJsonDocument(QJsonObject{{"mode", "preview"}}).toJson();
+        QVERIFY(wavewidgets_configure_wave_editor_v1(editor.get(), config.constData(),
+            static_cast<std::size_t>(config.size()), error, sizeof error) != 0);
+        QCOMPARE(state(editor.get()).value("mode").toString(), QString("edit"));
+        QTest::keyClick(dialog, Qt::Key_Escape);
+        QTest::qWait(20);
+        QCOMPARE(snapshot(editor.get()), before);
+        QCOMPARE(events.changed, 0);
+        dialog = openStyle(editor.get());
+        QPointer<QDialog> owned = dialog;
+        delete dialog;
+        QVERIFY(owned.isNull());
+        QCOMPARE(snapshot(editor.get()), before);
+        QVERIFY(editor->findChild<QAction*>("waveEditorStyle")->isEnabled());
+        dialog = openStyle(editor.get());
+        chooseStyle(dialog, "blueprint");
+        owned = dialog;
+        editor.reset();
+        QVERIFY(owned.isNull());
+        QCOMPARE(events.changed, 0);
+    }
+    void styleRenderingParity_data()
+    {
+        QTest::addColumn<QString>("preset");
+        QTest::addColumn<QString>("theme");
+        for (const auto* preset : {"blueprint", "paper"})
+            for (const auto* theme : {"light", "dark"})
+                QTest::newRow(qPrintable(QString("%1-%2").arg(preset, theme))) << QString(preset) << QString(theme);
+    }
+    void styleRenderingParity()
+    {
+        QFETCH(QString, preset);
+        QFETCH(QString, theme);
+        auto editor = create();
+        threeSignals(editor.get());
+        auto source = project(editor.get());
+        wave::setSegmentRange(source.scenarios.front().lanes[1], 0, 10'000, "0");
+        wave::setSegmentRange(source.scenarios.front().lanes[1], 10'000, 20'000, "1");
+        wave::setSegmentRange(source.scenarios.front().lanes[2], 0, 20'000, "0x5a");
+        sync(editor.get(), wave::serializeProject(source));
+        configure(editor.get(), {{"theme", theme}});
+        auto* dialog = openStyle(editor.get());
+        const auto scheme = theme == "dark" ? wave::WaveformColorScheme::Dark : wave::WaveformColorScheme::Light;
+        QCOMPARE(wave::waveformColorScheme(dialog->palette()), scheme);
+        QCOMPARE(wave::waveformColorScheme(dialog->findChild<wave::WaveCanvas*>()->palette()), scheme);
+        chooseStyle(dialog, preset);
+        auto* details = dialog->findChild<QToolButton*>("SignalStyleDetails");
+        QTest::mouseClick(details, Qt::LeftButton);
+        QTest::qWait(20);
+        auto* ok = dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+        QCOMPARE(wave::waveformColorScheme(ok->palette()), scheme);
+        const auto ink = ok->palette().color(QPalette::ButtonText).lightnessF();
+        const auto surface = wave::waveformTheme(scheme).raised.lightnessF();
+        QVERIFY(std::abs(ink - surface) > .4);
+        QVERIFY(dialog->rect().contains(QRect(ok->mapTo(dialog, QPoint{}), ok->size())));
+        QVERIFY(dialog->size().width() <= dialog->screen()->availableGeometry().width());
+        QVERIFY(dialog->size().height() <= dialog->screen()->availableGeometry().height());
+        capture(dialog, "style-" + preset + "-" + theme + "-details");
+        QTest::mouseClick(details, Qt::LeftButton);
+        QTest::qWait(20);
+        capture(dialog, "style-" + preset + "-" + theme + "-dialog");
+        finishStyle(dialog, true);
+        source = project(editor.get());
+        QCOMPARE(wave::signalStyleSettings(source.extensions).preset, preset);
+        auto* embedded = canvas(editor.get());
+        wave::MainWindow standalone(source);
+        standalone.show();
+        auto* native = standalone.findChild<wave::WaveCanvas*>();
+        QVERIFY(native);
+        embedded->setFixedSize(680, 280);
+        native->setFixedSize(680, 280);
+        native->setFont(embedded->font());
+        native->setPalette(embedded->palette());
+        native->setSignalHeaderWidth(embedded->signalHeaderWidth());
+        native->goToTick(12'000);
+        embedded->goToTick(12'000);
+        const auto selected = QString::fromStdString(source.scenarios.front().lanes[1].id);
+        native->selectLaneHeaders({selected}, selected);
+        embedded->selectLaneHeaders({selected}, selected);
+        QVERIFY(native->setReadOnly(true));
+        QVERIFY(embedded->setVisibleTimeRange(0, 40'000));
+        QVERIFY(native->setVisibleTimeRange(0, 40'000));
+        QTest::qWait(60);
+        const auto editImage = embedded->viewport()->grab().toImage().convertToFormat(QImage::Format_ARGB32);
+        configure(editor.get(), {{"mode", "preview"}});
+        QTest::qWait(25);
+        const auto a = embedded->viewport()->grab().toImage().convertToFormat(QImage::Format_ARGB32);
+        const auto b = native->viewport()->grab().toImage().convertToFormat(QImage::Format_ARGB32);
+        QCOMPARE(native->visibleTimeRange(), embedded->visibleTimeRange());
+        QCOMPARE(a.size(), b.size());
+        QCOMPARE(a.size(), editImage.size());
+        const auto dpr = embedded->devicePixelRatioF();
+        const auto xStart = static_cast<int>((embedded->signalHeaderWidth() + 3) * dpr);
+        int different = 0, modeDifferent = 0;
+        for (int y = 0; y < a.height(); ++y) {
+            for (int x = xStart; x < a.width(); ++x) {
+                if (a.pixel(x, y) != b.pixel(x, y)) ++different;
+                if (a.pixel(x, y) != editImage.pixel(x, y)) ++modeDifferent;
+            }
+        }
+        capture(embedded->viewport(), "style-" + preset + "-" + theme + "-embedded");
+        capture(native->viewport(), "style-" + preset + "-" + theme + "-standalone");
+        qInfo() << "Measured DPR" << dpr << "style" << preset << "theme" << theme
+            << "canvas" << embedded->viewport()->size() << "physical image" << a.size()
+            << "different waveform pixels" << different << "mode pixels" << modeDifferent;
+        QCOMPARE(different, 0);
+        QCOMPARE(modeDifferent, 0);
+        QCOMPARE(snapshot(editor.get()), wave::serializeProject(source));
     }
     void nativeGeometryAndRenderingParity()
     {

@@ -2,15 +2,15 @@
 
 源码仓库：[RutenunexJX/Tickx](https://github.com/RutenunexJX/Tickx)。
 
-0.15.9 保留 trace 路径身份和完整时间范围，修复结果重开与时间区间处理。
+当前版本为 `v0.15.11`。
 
-0.15.8 修复 WaveDrom 时钟边沿丢失，按相位、占空比及导出范围构建精确网格；超过 4096 列时明确报错，避免静默降采样。
+0.15.11 将波形导出统一为 SVG 和 PNG，两种图片均使用编辑器当前选中的样式，覆盖全部 10 套预设。DeskGrid 鱼骨节点可打开完整 Tickx，并按节点隔离工程恢复草稿。
+
+0.15.9 保留 trace 路径身份和完整时间范围，修复结果重开与时间区间处理。
 
 0.15.7 修复 VCD 同行及跨行变化记录丢失，并保留末尾时间戳定义的稳定区间；保持别名、时间换算、取消及 CSV 既有语义。
 
 0.15.6 复用波形分组查询索引，降低大型分组文档的模型采用、刷新及折叠展开开销；保持显示、编辑与文件格式。
-
-当前版本：`v0.15.9`
 
 0.15.4 修复首次显示的左侧重叠，以及横向调整窗口后的左下角空缺；初始化原生边框所需的 Windows API，保持既有布局、设置和接口。
 
@@ -38,8 +38,7 @@ Project、Inspector、Scenario Dock 或模式切换栏。它提供整数 tick
 缩放、多 lane 框选、区间绘制、时钟局部门控/禁用、时钟参数编辑与周期
 事件重定时、Lane/Group 创建、属性编辑、显示重排与事务化删除、复制/粘贴、撤销/重做、
 Event/Segment 双向同步、Marker、Relation、版本化 JSON 工程安全保存与迁移、包含未命名工程的后台恢复快照，
-以及由共享行为语义生成的 SystemVerilog、SVA、cocotb、SVG、PNG、PDF 和 WaveDrom
-JSON。VCD/FST/CSV 导入、报告生成及跨应用桥接能力保留在独立 CLI 和领域模块中；嵌入式
+以及使用编辑器当前样式的 SVG 和 PNG 波形图导出。VCD/FST/CSV 导入、报告生成及跨应用桥接能力保留在独立 CLI 和领域模块中；嵌入式
 Simulation Result 工作区直接复用同一比较领域模块。验收证据见
 [PLAN.md](PLAN.md)。
 
@@ -180,17 +179,14 @@ E:\QT6\Tools\CMake_64\bin\ctest.exe --test-dir build --output-on-failure
 
 ```powershell
 .\build\wave-generate.exe .\examples\handshake\project.wave.json `
-  .\examples\handshake\generated
+  .\examples\handshake\exports
 ```
 
 工程只有一个 Scenario 时自动使用该 Scenario；工程包含多个 Scenario 时必须追加
 `--scenario=<稳定 ID 或唯一名称>`。旧版第三个位置参数形式的 Scenario ID 仍兼容。
 
-该命令生成 testbench、可可靠转换的 SVA include、cocotb test，以及 SVG、PNG、PDF、
-WaveDrom JSON。桌面应用的 Export 工具提供全场景、当前选择或指定时间范围
-导出，并可设置 PNG DPI、PDF 每页时间跨度和附加层。指定范围或分页跨度无效时，错误会在同一窗口就地显示，
-保留范围、尺寸、勾选项与错误字段焦点，修正后直接继续。
-WaveDrom 网格保留时钟相位和高低电平边沿；精确网格超过 4096 列时会提示缩小导出范围。
+桌面 File → Export 和 `wave-generate` 每次生成一张 SVG 矢量图和一张 PNG 位图。两者使用同一套波形绘制代码，支持编辑器的 10 套预设和单信号样式覆盖。桌面导出使用当前编辑中的工程和画布的明暗配色，命令行使用已保存的工程和运行时配色。
+桌面可以导出全场景、当前选区或指定时间范围，并设置宽度、PNG DPI，以及关系、标记和注释的可见性。
 
 无界面执行 Expected/Actual 对比：
 
@@ -285,7 +281,7 @@ src/
   waveproject/   JSON 序列化、迁移、未知字段保留和安全写入
   waveedit/      显式 command、undo/redo
   wavevalidate/  场景与关系验证、可定位诊断
-  wavegenerate/  共享生成计划、HDL/Python 生成和图形导出
+  wavegenerate/  编辑器与图片导出共用的样式、波形绘制和 SVG/PNG 输出
   waveimport/    标准 VCD/CSV 解析、只读 trace 索引、映射和时间对齐
   wavefst/       Wellen FST 元数据与按信号 transition 加载边界
   wavecompare/   区间比较规则、first mismatch、关系比较和报告生成
@@ -321,8 +317,7 @@ exports/
 Run the configured CTest suite for the build being released. Current contracts are covered by model,
 automation, ABI, external-reload and UI tests. Historical round-by-round results are available in Git;
 they are not evidence of a test run against today's checkout.
-PDF content regression uses `WAVE_TEST_PDF_PYTHON`, a CMake cache path to a Python interpreter with
-`pdfplumber`; without it those PDF checks are explicitly skipped. Generated-driver tests compile the
+Generated-driver tests compile the
 emitted C++ with controlled Verilator API substitutes and do not replace a real HDL simulation run.
 
 
@@ -346,9 +341,6 @@ unchanged.
 - FST 当前只加载数字 bit-vector 信号；analog/string 等 Wellen 值类型会被跳过并给出诊断。
   读取器必须与应用或 `wavewidgets` 位于同一目录，详细规模门禁与归属见
   [docs/fst-reader.md](docs/fst-reader.md)。
-- SVA 仅在关系可无损表达为无 condition 的精确 bit 边沿、明确 clock/reset 且为精确
-  cycle delay 时生成；带 condition 或其他不可无损转换的关系只产生诊断，不生成近似
-  assertion。
 - `+ CLK` / `+ BIT` / `+ BUS` 仍位于信号列表末尾；长列表滚动时常驻或粘性添加入口尚未交付。
 
 

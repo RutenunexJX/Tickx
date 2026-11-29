@@ -17,6 +17,7 @@ BEGIN
             VALUE "FileVersion", "@PROJECT_VERSION@\0"
             VALUE "InternalName", "Tickx\0"
             VALUE "OriginalFilename", "Tickx.exe\0"
+            VALUE "DeskGridSession", "deskgrid.tickx/v2\0"
             VALUE "ProductName", "Tickx\0"
             VALUE "ProductVersion", "@PROJECT_VERSION@\0"
         END

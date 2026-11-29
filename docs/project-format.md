@@ -133,8 +133,7 @@ Lane 的 `kind` 为 `clock`、`bit`、`bus`、`enum`、`transaction`、`event` �
 撤销或重做。
 
 `lanes` 数组顺序是画布、Signals/Groups 导航和图形导出的显示顺序。桌面端上移/下移
-命令直接调整该数组并保留所有稳定 ID 引用；保存和重新加载不会重排。SystemVerilog、
-SVA 和 cocotb 的生成计划在使用前按 stable ID 确定化，因此显示顺序不改变验证行为。
+命令直接调整该数组并保留所有稳定 ID 引用；保存和重新加载不会重排。SVG 和 PNG 导出使用工程中的信号顺序。
 
 Segment 使用半开区间 `[startTick, endTick)`：
 
@@ -246,8 +245,7 @@ comparison  := "==" | "!=" | "===" | "!=="
   偏移及可用的 lane ID。
 - 所有操作数都会被解析和采样；无效引用不会因 `&&`/`||` 的短路结果而被隐藏。
 
-该字段仍保持普通 JSON 字符串，因此 schemaVersion 不变。SVA 生成器只转换可以无损
-表达的无 condition Relation；不会把该运行时条件语言近似翻译为 assertion。
+该字段仍保持普通 JSON 字符串，因此 schemaVersion 不变。
 
 ## 迁移
 

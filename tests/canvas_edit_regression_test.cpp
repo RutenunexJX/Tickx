@@ -1,7 +1,6 @@
 #include "wave_canvas.h"
 #include "waveform_theme.h"
 #include "ui_controls.h"
-#include "wave/generation.h"
 #include "wave/export.h"
 #include "wave/project_io.h"
 
@@ -9,9 +8,6 @@
 #include <QComboBox>
 #include <QDir>
 #include <QLineEdit>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QMouseEvent>
 #include <QScrollBar>
 #include <QSignalSpy>
@@ -795,13 +791,11 @@ private slots:
         const auto loaded = wave::deserializeProject(serialized);
         QVERIFY2(loaded.ok(), qPrintable(loaded.error));
         QCOMPARE(loaded.project->scenarios.front().lanes.at(2).segments, f.lane(2).segments);
-        const auto diagram = QJsonDocument::fromJson(wave::generateWaveDromJson(
-            f.project, f.project.scenarios.front(), {}));
-        const auto data = diagram.object().value("signal").toArray().at(2).toObject().value("data").toArray();
-        QVERIFY(data.contains(label));
-        const auto svg = wave::renderWaveformSvg(f.project, f.project.scenarios.front(), {});
-        QVERIFY(!svg.isEmpty());
-        QVERIFY(!svg.contains("text:IDLE"));
+        const auto images = wave::generateArtifactBundle(f.project, f.project.scenarios.front());
+        QVERIFY2(images.ok(), qPrintable(images.error));
+        QVERIFY(images.artifacts->svg.contains("IDLE, DATA *4"));
+        QVERIFY(!images.artifacts->svg.contains("text:IDLE"));
+        QVERIFY(images.artifacts->png.startsWith("\x89PNG"));
         QVERIFY(f.commands.undo());
         QVERIFY(f.lane(2).segments.empty());
         QVERIFY(f.commands.redo());
@@ -811,10 +805,6 @@ private slots:
         QVERIFY(!wave::validateLaneValue(f.lane(2), "0x1ff").valid);
         QVERIFY(!wave::validateLaneValue(f.lane(2), "IDLE").valid);
         QVERIFY(!wave::validateLaneValue(f.lane(2), "text:").valid);
-        const auto plan = wave::buildGenerationPlan(f.project, f.project.scenarios.front());
-        QVERIFY(plan.ok());
-        QVERIFY(!wave::generateSystemVerilog(*plan.plan).ok());
-        QVERIFY(!wave::generateCocotb(*plan.plan).ok());
         // A literal numeric-looking label is still text, including after reopening.
         f.canvas.dismissInlineValueEditor();
         editBus(f.canvas, f.point(17, 2));

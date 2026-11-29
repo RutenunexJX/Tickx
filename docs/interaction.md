@@ -378,7 +378,7 @@ Current interaction guide. The following is usage documentation, not an iteratio
   保存期间仍在途的过期写入完成后也会再次清除；在未保存提示中选择 Discard 同样等待并清除在途快照，下一次打开不会恢复已明确放弃的修改。
   打开或正式保存后会记录工程文件 SHA-256。再次覆盖同一路径前若磁盘文件已被其他应用修改，就地提供
   `Reload`、`Save As…`、`Overwrite` 和 `Cancel`；只有用户明确选择 Overwrite 才覆盖外部变更。
-- File > Export 导出 SystemVerilog/SVA/cocotb 和文档图。VCD/FST/CSV 导入、Expected/Actual 对比、报告和
+- File > Export 同时导出 SVG 和 PNG，跟随当前波形及背景样式。VCD/FST/CSV 导入、Expected/Actual 对比、报告和
   跨应用桥接由 `wave-compare`、`wave-bridge` 等 CLI 提供，不占用桌面工作区。
 - Edit 菜单保留 Add lane 与 Lane / group properties；Add group 独立菜单入口已移除，分组功能和既有数据保留。空名称、与现有信号或 group 重复的名称、无效位宽、Enum 映射、时钟/分组引用或颜色，
   以及会使现有 Segment/Event 失效的类型或位宽变更，均会在窗口内原位提示并保留全部草稿与焦点；

@@ -3,7 +3,6 @@
 #include "wave/automation.h"
 #include "wave/export.h"
 #include "wave/fst_trace.h"
-#include "wave/generation.h"
 #include "wave/integration.h"
 #include "wave/model.h"
 #include "wave/project_io.h"
@@ -396,81 +395,11 @@ void testClockOverridesAndRetiming()
         project,
         "clock overrides changed during serialization round-trip");
 
-    const auto planResult = wave::buildGenerationPlan(project, scenario);
-    expect(planResult.ok(), "clock override generation plan contains errors");
-    const auto systemVerilog = wave::generateSystemVerilog(*planResult.plan);
-    expect(systemVerilog.ok(), "clock override SystemVerilog contains errors");
-    expect(
-        systemVerilog.text.find("assign clk = __ww_clock_clock_main_disabled")
-            != std::string::npos,
-        "SystemVerilog clock override mux is missing");
-    expect(
-        systemVerilog.text.find("clock_overrides_clock_main")
-            != std::string::npos,
-        "SystemVerilog clock override schedule is missing");
-    expect(
-        systemVerilog.text.find("#234000;") != std::string::npos,
-        "cycle event after a clock override was not scheduled at its model tick");
-    expect(
-        std::any_of(
-            systemVerilog.diagnostics.begin(),
-            systemVerilog.diagnostics.end(),
-            [](const wave::GenerationDiagnostic& diagnostic) {
-                return diagnostic.code
-                    == wave::GenerationDiagnosticCode::SvaClockOverrideOverlap;
-            }),
-        "clock override overlapping an SVA window did not produce a diagnostic");
-    const auto assertions = wave::generateSystemVerilogAssertions(*planResult.plan);
-    expect(assertions.ok(), "standalone SystemVerilog assertions contain errors");
-    expect(
-        assertions.text.find("module wave_workbench_assertions_scenario_handshake")
-            != std::string::npos,
-        "standalone SystemVerilog assertions are not wrapped in a module");
-
-    const auto cocotb = wave::generateCocotb(*planResult.plan);
-    expect(cocotb.ok(), "clock override cocotb contains errors");
-    expect(
-        cocotb.text.find("clock_overrides_clock_main")
-            != std::string::npos,
-        "cocotb clock override coroutine is missing");
-    expect(
-        cocotb.text.find("dut.clk.value = \"X\"")
-            != std::string::npos,
-        "cocotb disabled clock value is missing");
-    expect(
-        cocotb.text.find("await Timer(234000, unit=\"ps\")")
-            != std::string::npos,
-        "cocotb cycle event after a clock override was not scheduled at its model tick");
-
     wave::ExportOptions options;
     options.start = 150'000;
     options.end = 205'000;
-    options.width = 900;
-    QString error;
-    const auto waveDrom = wave::generateWaveDromJson(
-        project,
-        scenario,
-        options,
-        &error);
-    expect(!waveDrom.isEmpty(), error.toStdString());
-    const auto signalValues = QJsonDocument::fromJson(waveDrom)
-                                  .object()
-                                  .value(QStringLiteral("signal"))
-                                  .toArray();
-    const auto clockSignal = std::find_if(
-        signalValues.begin(),
-        signalValues.end(),
-        [](const QJsonValue& value) {
-            return value.toObject().value(QStringLiteral("name")).toString()
-                == QStringLiteral("clk");
-        });
-    expect(clockSignal != signalValues.end(), "WaveDrom clock signal is missing");
-    expect(
-        clockSignal->toObject()
-            .value(QStringLiteral("wave"))
-            .toString()
-            .contains(QLatin1Char('x')),
-        "WaveDrom did not preserve the disabled clock interval");
+    const auto svg = wave::renderWaveformSvg(project, scenario, options);
+    expect(svg.contains("DISABLED"), "disabled clock annotation is missing from the image");
 }
 
 void testLaneAndGroupPropertyEditing()
@@ -1156,9 +1085,6 @@ void testLaneReordering()
     auto project = wave::makeDemonstrationProject();
     auto& scenario = project.scenarios.front();
     const auto original = scenario;
-    const auto originalPlan = wave::buildGenerationPlan(project, scenario);
-    expect(originalPlan.ok(), "original generation plan is invalid");
-
     wave::CommandStack stack;
     stack.execute(std::make_unique<wave::MoveLaneCommand>(
         scenario,
@@ -1177,20 +1103,6 @@ void testLaneReordering()
         original.relations,
         "lane reordering changed scenario relations");
 
-    const auto reorderedPlan = wave::buildGenerationPlan(project, scenario);
-    expect(reorderedPlan.ok(), "reordered generation plan is invalid");
-    const auto originalSystemVerilog = wave::generateSystemVerilog(*originalPlan.plan);
-    const auto reorderedSystemVerilog = wave::generateSystemVerilog(*reorderedPlan.plan);
-    const auto originalCocotb = wave::generateCocotb(*originalPlan.plan);
-    const auto reorderedCocotb = wave::generateCocotb(*reorderedPlan.plan);
-    expectEqual(
-        reorderedSystemVerilog.text,
-        originalSystemVerilog.text,
-        "lane display order changed SystemVerilog behavior");
-    expectEqual(
-        reorderedCocotb.text,
-        originalCocotb.text,
-        "lane display order changed cocotb behavior");
     const auto roundTrip = wave::deserializeProject(wave::serializeProject(project));
     expect(roundTrip.ok(), "reordered project failed to reload");
     expectEqual(
@@ -4750,94 +4662,6 @@ void testOverlayHistoryOwnership()
     });
 }
 
-void testCodeGeneration()
-{
-    auto project = wave::makeDemonstrationProject();
-    auto& scenario = project.scenarios.front();
-    const auto requestEvent = std::find_if(
-        scenario.events.begin(),
-        scenario.events.end(),
-        [](const wave::Event& event) {
-            return event.linkedSegmentId == "segment-req-high";
-        });
-    expect(requestEvent != scenario.events.end(), "request event is missing");
-    requestEvent->cycle = 8;
-    requestEvent->clockDomainId = "clock-main";
-    const auto acknowledgeEvent = std::find_if(
-        scenario.events.begin(),
-        scenario.events.end(),
-        [](const wave::Event& event) {
-            return event.linkedSegmentId == "segment-ack-high";
-        });
-    expect(acknowledgeEvent != scenario.events.end(), "acknowledge event is missing");
-    acknowledgeEvent->action = wave::EventAction::Expect;
-
-    const auto planResult = wave::buildGenerationPlan(project, scenario);
-    expect(planResult.ok(), "generation plan contains errors");
-    const auto& plan = *planResult.plan;
-    const auto systemVerilog = wave::generateSystemVerilog(plan);
-    expect(systemVerilog.ok(), "SystemVerilog generation contains errors");
-    expect(
-        systemVerilog.text.find("timeunit 1ps") != std::string::npos,
-        "SystemVerilog time unit is missing");
-    expect(
-        systemVerilog.text.find("repeat (9) @(posedge clk)") != std::string::npos,
-        "cycle-based event did not use its clock domain");
-    expect(
-        systemVerilog.text.find("if (ack !== 1'b1)") != std::string::npos,
-        "expected-value check is missing");
-    expect(
-        systemVerilog.text.find("$rose(req) |-> ##[1:4] $rose(ack)") != std::string::npos,
-        "lossless relation SVA is missing");
-    expect(
-        systemVerilog.text.find("|| $isunknown(clk)") != std::string::npos,
-        "disabled clock intervals were not included in SVA disable semantics");
-    expect(
-        systemVerilog.text.find("timeout_guard") != std::string::npos,
-        "SystemVerilog timeout protection is missing");
-
-    const auto cocotb = wave::generateCocotb(plan);
-    expect(cocotb.ok(), "cocotb generation contains errors");
-    expect(
-        cocotb.text.find("await ClockCycles(dut.clk, 9, rising=True)") != std::string::npos,
-        "cocotb cycle event did not use ClockCycles");
-    expect(
-        cocotb.text.find("with_timeout(Combine(*tasks)") != std::string::npos,
-        "cocotb timeout is missing");
-    expect(
-        cocotb.text.find("assert int(dut.ack.value) == 1") != std::string::npos,
-        "cocotb expected check is missing");
-    expect(
-        cocotb.text.find("dut.data.value = 0x35") != std::string::npos,
-        "hexadecimal cocotb drive was emitted as an X/Z string or wrong HDL identifier");
-
-    auto reordered = scenario;
-    std::reverse(reordered.lanes.begin(), reordered.lanes.end());
-    std::reverse(reordered.events.begin(), reordered.events.end());
-    const auto reorderedPlan = wave::buildGenerationPlan(project, reordered);
-    expect(reorderedPlan.ok(), "reordered generation plan contains errors");
-    expectEqual(
-        wave::generateSystemVerilog(*reorderedPlan.plan).text,
-        systemVerilog.text,
-        "generated behavior depends on UI lane/event order");
-
-    auto conditionedPlan = plan;
-    conditionedPlan.relations.front().condition = "enable";
-    const auto conditionedAssertions = wave::generateSystemVerilogAssertions(conditionedPlan);
-    expect(
-        conditionedAssertions.text.find("property p_") == std::string::npos,
-        "runtime relation condition produced approximate SVA");
-    expect(
-        std::any_of(
-            conditionedAssertions.diagnostics.begin(),
-            conditionedAssertions.diagnostics.end(),
-            [](const wave::GenerationDiagnostic& diagnostic) {
-                return diagnostic.code
-                    == wave::GenerationDiagnosticCode::SvaUnsupportedCondition;
-            }),
-        "unsupported SVA condition did not produce a diagnostic");
-}
-
 void testWaveformExports()
 {
     const auto project = wave::makeDemonstrationProject();
@@ -4847,7 +4671,6 @@ void testWaveformExports()
     options.end = 150'000;
     options.width = 1000;
     options.pngDpi = 144;
-    options.pdfPageSpanTicks = 30'000;
 
     QString error;
     const auto svg = wave::renderWaveformSvg(project, scenario, options, &error);
@@ -4865,23 +4688,6 @@ void testWaveformExports()
         image.pixelColor(image.width() / 2, image.height() / 2) != QColor(198, 40, 40),
         "relation brush leaked into the document background");
 
-    const auto pdf = wave::renderWaveformPdf(project, scenario, options, &error);
-    expect(!pdf.isEmpty(), error.toStdString());
-    expect(pdf.startsWith("%PDF-"), "PDF signature is invalid");
-
-    const auto waveDrom = wave::generateWaveDromJson(project, scenario, options, &error);
-    expect(!waveDrom.isEmpty(), error.toStdString());
-    const auto waveDromDocument = QJsonDocument::fromJson(waveDrom);
-    expect(waveDromDocument.isObject(), "WaveDrom JSON is invalid");
-    expectEqual(
-        waveDromDocument.object()
-            .value(QStringLiteral("waveWorkbench"))
-            .toObject()
-            .value(QStringLiteral("startTick"))
-            .toString(),
-        QStringLiteral("80000"),
-        "WaveDrom export range is incorrect");
-
     const auto bundle = wave::generateArtifactBundle(project, scenario, options);
     expect(bundle.ok(), bundle.error.toStdString());
     QTemporaryDir directory;
@@ -4893,19 +4699,9 @@ void testWaveformExports()
             QStringLiteral("handshake"),
             &error),
         error.toStdString());
-    for (const auto& file : {
-             QStringLiteral("handshake_tb.sv"),
-             QStringLiteral("handshake_assertions.sv"),
-             QStringLiteral("test_handshake.py"),
-             QStringLiteral("handshake.svg"),
-             QStringLiteral("handshake.png"),
-             QStringLiteral("handshake.pdf"),
-             QStringLiteral("handshake.wavedrom.json"),
-         }) {
-        expect(
-            QFileInfo::exists(QDir(directory.path()).filePath(file)),
-            ("artifact file is missing: " + file).toStdString());
-    }
+    expectEqual(QDir(directory.path()).entryList(QDir::Files, QDir::Name),
+                QStringList({QStringLiteral("handshake.png"), QStringLiteral("handshake.svg")}),
+                "image export must produce exactly SVG and PNG");
 }
 
 void testSerializationRoundTrip()
@@ -20730,8 +20526,7 @@ int main(int argc, char* argv[])
         {"event and segment synchronization", testEventSegmentSynchronization},
         {"markers, relations, and validation", testMarkersRelationsAndValidation},
         {"overlay history ownership and relocation", testOverlayHistoryOwnership},
-        {"SystemVerilog, SVA, and cocotb generation", testCodeGeneration},
-        {"SVG, PNG, PDF, and WaveDrom exports", testWaveformExports},
+        {"SVG and PNG image exports", testWaveformExports},
         {"serialization round-trip", testSerializationRoundTrip},
         {"schema migration", testSchemaMigration},
         {"project directory move", testProjectDirectoryMove},

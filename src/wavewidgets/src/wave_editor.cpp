@@ -3,6 +3,7 @@
 #include "wave/commands.h"
 #include "wave_canvas.h"
 #include "lane_editing.h"
+#include "signal_style_dialog.h"
 #include "ui_controls.h"
 
 #include <QApplication>
@@ -19,6 +20,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QToolBar>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cstring>
@@ -86,6 +88,7 @@ public:
         wave::ui::initialize();
         setObjectName(QStringLiteral("WaveEditor"));
         setProperty("wavewidgets.contract", QString::fromLatin1(wave::kWaveEditorContract));
+        setProperty("wavewidgets.capabilities", QStringList{QString::fromLatin1(wave::kWaveEditorStyleCapability)});
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
         setMinimumSize(240, 200);
         auto* layout = new QVBoxLayout(this);
@@ -118,6 +121,9 @@ public:
         action(wave::ui::Icon::ZoomIn, tr("Zoom in"), "waveEditorZoomIn", "zoom-in");
         action(wave::ui::Icon::ZoomOut, tr("Zoom out"), "waveEditorZoomOut", "zoom-out");
         action(wave::ui::Icon::Fit, tr("Fit"), "waveEditorFit", "fit");
+        style_ = action(wave::ui::Icon::WavePattern, tr("Wave style…"), "waveEditorStyle", "wave-style");
+        if (auto* button = qobject_cast<QToolButton*>(bar->widgetForAction(style_)))
+            button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         bar->addWidget(canvas_->takeDurationControl(bar));
         layout->addWidget(bar);
 
@@ -200,6 +206,10 @@ public:
     ~WaveEditor() override
     {
         callback_ = nullptr;
+        if (styleDialog_) {
+            disconnect(styleDialog_, nullptr, this, nullptr);
+            delete styleDialog_;
+        }
         canvas_->setDocument(nullptr, nullptr, nullptr);
     }
 
@@ -214,6 +224,7 @@ public:
     QJsonObject state() const
     {
         return {{"contract", QString::fromLatin1(wave::kWaveEditorContract)},
+            {"capabilities", QJsonArray{QString::fromLatin1(wave::kWaveEditorStyleCapability)}},
             {"mode", mode_}, {"readOnly", locked_}, {"editable", editable()},
             {"historyOwner", hostHistory_ ? "host" : "component"},
             {"revision", QString::number(revision_)},
@@ -336,7 +347,8 @@ public:
                     publish();
                 }
             }
-        } else if (action == "add-clock") addLane(wave::LaneKind::Clock);
+        } else if (action == "wave-style") openStyleDialog();
+        else if (action == "add-clock") addLane(wave::LaneKind::Clock);
         else if (action == "add-bit") addLane(wave::LaneKind::Bit);
         else if (action == "add-bus") addLane(wave::LaneKind::Bus);
         else throw std::invalid_argument("Unknown wave editor action.");
@@ -404,6 +416,33 @@ private:
         canvas_->refreshModel();
         canvas_->finishCommandSelectionTransition(history_.stateId());
         publish();
+    }
+    void openStyleDialog()
+    {
+        auto* dialog = new wave::SignalStyleDialog(project_, true, this);
+        styleDialog_ = dialog;
+        dialogOpen_ = true;
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->setWindowModality(Qt::WindowModal);
+        connect(dialog, &QDialog::finished, this, [this, dialog](int result) {
+            styleDialog_ = nullptr;
+            dialogOpen_ = false;
+            runUi([&] {
+                if (result == QDialog::Accepted && dialog->hasChanges()) {
+                    prepareEdit();
+                    execute(wave::signalStyleDefaultsCommand(project_, dialog->settings()));
+                }
+            });
+            updateHistory();
+        });
+        connect(dialog, &QObject::destroyed, this, [this, dialog] {
+            if (styleDialog_ != dialog) return;
+            styleDialog_ = nullptr;
+            dialogOpen_ = false;
+            updateHistory();
+        });
+        updateHistory();
+        dialog->open();
     }
     void addLane(wave::LaneKind kind)
     {
@@ -626,8 +665,11 @@ private:
     }
     void updateHistory()
     {
-        undo_->setEnabled(editable() && canUndo());
-        redo_->setEnabled(editable() && canRedo());
+        undo_->setEnabled(editable() && !dialogOpen_ && canUndo());
+        redo_->setEnabled(editable() && !dialogOpen_ && canRedo());
+        style_->setEnabled(editable() && !dialogOpen_);
+        style_->setToolTip(editable() ? tr("Choose a waveform style for this Wave")
+                                    : tr("Enter Edit mode to change the wave style"));
         setProperty("wavewidgets.canUndo", canUndo());
         setProperty("wavewidgets.canRedo", canRedo());
         setProperty("wavewidgets.stateRevision", QVariant::fromValue<qulonglong>(revision_));
@@ -770,6 +812,8 @@ private:
     QLabel* status_{};
     QAction* undo_{};
     QAction* redo_{};
+    QAction* style_{};
+    wave::SignalStyleDialog* styleDialog_{};
     wave::WaveEditorCallback callback_{};
     void* callbackContext_{};
     QByteArray committed_;

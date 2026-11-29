@@ -29,7 +29,7 @@ limited to 8 MiB and one positive-duration scenario, which may have no lanes.
 | `wavewidgets_wave_editor_state_v1` | Read mode, history availability and view without committing input. |
 | `wavewidgets_configure_wave_editor_v1` | Apply partial configuration JSON. |
 | `wavewidgets_sync_wave_editor_v1` | Apply a same-identity project snapshot in place. |
-| `wavewidgets_wave_editor_action_v1` | commit, undo, redo, fit, zoom-in, zoom-out, add-clock, add-bit, add-bus. |
+| `wavewidgets_wave_editor_action_v1` | commit, undo, redo, fit, zoom-in, zoom-out, add-clock, add-bit, add-bus, wave-style. |
 | `wavewidgets_set_wave_editor_callback_v1` | Register/clear a callback and opaque context. |
 
 Getters use null destination/zero capacity to query `required`, including NUL.
@@ -91,7 +91,7 @@ Event JSON contains event, decimal-string revision, canUndo and canRedo:
 - viewChanged: includes view, and does not create content history.
 - preferredHeightChanged: includes preferredHeight.
 
-State includes contract, mode, readOnly, effective editable, historyOwner,
+State includes contract, capabilities, mode, readOnly, effective editable, historyOwner,
 revision, canUndo/canRedo, preferredHeight, actual devicePixelRatio, and view:
 
 ~~~json
@@ -101,7 +101,7 @@ revision, canUndo/canRedo, preferredHeight, actual devicePixelRatio, and view:
 Configure accepts a partial view. Times are nonnegative decimal tick strings;
 the visible range must be inside the scenario. Persist view separately from
 content if desired. Memory undo history is not serialized. Dynamic properties
-wavewidgets.contract, wavewidgets.stateRevision and wavewidgets.canUndo/canRedo
+wavewidgets.contract, wavewidgets.capabilities, wavewidgets.stateRevision and wavewidgets.canUndo/canRedo
 are observability metadata, not a second document store.
 
 ## Host transaction order
@@ -116,3 +116,35 @@ are observability metadata, not a second document store.
 
 The host owns cross-document assets, save failure recovery, block identity,
 drag cancellation and paired document undo.
+
+## Wave style capability (WSTYLE1)
+
+`state.capabilities` and the `wavewidgets.capabilities` QStringList include
+`wave-style/v1`. Check this capability as well as the ABI and reviewed DLL
+hashes before enabling style configuration. The existing C ABI remains version 1.
+
+The toolbar's **Wave style…** entry, or `action("wave-style")`, opens a compact
+window-modal dialog in writable Edit mode. The action returns after opening;
+OK/Cancel completes it asynchronously. Presets and live previews reuse Tickx's
+SignalStyleEditor and WaveCanvas. Details (edge, corners, palette, width, fill)
+start collapsed. Empty Waves preview sample signals; nonempty Waves preview
+a copy of their own signals and lane overrides. No project changes occur until OK.
+
+Project defaults are stored in `Project.extensions["waveWorkbench.signalAppearance"]`.
+Each lane keeps its existing override in the same key of `Lane.extensions`.
+Canvas geometry/background use the project style; per-lane colors, stroke and
+fill retain the standalone inheritance rules. Unknown extension fields survive.
+An unchanged OK, including an old project with no explicit style, is a no-op.
+
+One changed OK executes one shared style command and emits one `changed`.
+Cancel/Escape or destruction discards the private preview without content history.
+Host history still owns Undo/Redo; persist the changed snapshot once and sync
+other presentations. Copies/reopened projects include style with the project.
+Signals, timing, cursor, view and selections remain unchanged.
+
+Preview/locked mode disables the entry and rejects its action. While a style
+dialog is open, commit/snapshot, sync, configuration and other mutations reject
+with the existing pending-dialog error; keep the dialog/draft and retry after
+OK/Cancel. State reads remain available. Host save failure recovery and move
+ordering retain the existing transaction contract. Destroying the editor cancels
+its owned dialog safely. No shortcut, global QSettings or second history is added.

@@ -64,25 +64,35 @@ Project previewProject()
 
 class StylePreviewPage final : public QWidget {
 public:
-    StylePreviewPage(SignalStyleEditor* editor, QWidget* parent)
-        : QWidget(parent), editor_(editor), project_(previewProject())
+    StylePreviewPage(SignalStyleEditor* editor, QWidget* parent, const Project* source = nullptr)
+        : QWidget(parent), editor_(editor),
+          project_(source && !source->scenarios.empty() && !source->scenarios.front().lanes.empty()
+              ? *source : previewProject()),
+          initialStyle_(editor->settings()), initialExtensions_(source ? source->extensions : project_.extensions),
+          compact_(source != nullptr)
     {
         setObjectName("SignalStylePreviewPage");
         auto* layout = new QVBoxLayout(this);
         auto* controls = new QHBoxLayout;
-        controls->addWidget(ui::text(tr("Style"), this));
+        auto* presetLabel = ui::text(tr("Style"), this);
+        controls->addWidget(presetLabel);
         preset_ = ui::comboBox(this);
         preset_->setObjectName("SignalStylePreviewPreset");
         auto* sourcePreset = editor->findChild<QComboBox*>("SignalStylePreset");
         for (int i = 0; i < sourcePreset->count(); ++i)
             preset_->addItem(sourcePreset->itemText(i), sourcePreset->itemData(i));
         controls->addWidget(preset_, 1);
-        controls->addSpacing(12);
+        if (compact_) {
+            presetLabel->hide();
+            preset_->hide();
+            controls->addStretch();
+            layout->setContentsMargins(0, 0, 0, 0);
+        } else controls->addSpacing(12);
         controls->addWidget(ui::text(tr("Preview theme"), this));
         auto* scheme = ui::comboBox(this);
         scheme->setObjectName("SignalStylePreviewTheme");
         scheme->addItem(tr("Light")); scheme->addItem(tr("Dark"));
-        scheme->setCurrentIndex(waveformColorScheme(palette()) == WaveformColorScheme::Dark ? 1 : 0);
+        scheme->setCurrentIndex(waveformColorScheme(editor->window()->palette()) == WaveformColorScheme::Dark ? 1 : 0);
         controls->addWidget(scheme);
         layout->addLayout(controls);
         status_ = ui::text({}, this);
@@ -93,18 +103,20 @@ public:
         canvas_->setObjectName("SignalStylePreviewCanvas");
         canvas_->setProperty("wavewidgets.fixedSignals", true);
         canvas_->setFocusPolicy(Qt::NoFocus);
-        canvas_->setSignalHeaderWidth(200);
+        canvas_->setSignalHeaderWidth(compact_ ? 150 : 200);
         canvas_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         canvas_->setDocument(&project_, &project_.scenarios.front(), nullptr);
         // Keep the real renderer and scrollbars, without any waveform-editing input.
-        canvas_->viewport()->setEnabled(false);
+        if (compact_) canvas_->setReadOnly(true);
+        else canvas_->viewport()->setEnabled(false);
         canvas_->viewport()->installEventFilter(this);
         canvas_->rangeEditPaletteWidget()->hide();
-        canvas_->setMinimumSize(480, 96);
+        canvas_->setMinimumSize(compact_ ? 320 : 480, compact_ ? 200 : 96);
         layout->addWidget(canvas_, 1);
         auto* note = ui::text(tr("Normal clocks, bits and buses share one edge style. Don't care, reserved, gated, disabled, X and Z keep their own shapes."), this);
         note->setObjectName("SignalStylePreviewNote");
         note->setWordWrap(true);
+        if (compact_) note->setText(tr("Applies to this Wave. Signal overrides are preserved."));
         layout->addWidget(note);
         connect(preset_, &QComboBox::currentIndexChanged, this, [this, sourcePreset] {
             sourcePreset->setCurrentIndex(sourcePreset->findData(preset_->currentData()));
@@ -122,6 +134,11 @@ public:
         };
         connect(scheme, &QComboBox::currentIndexChanged, this, setScheme);
         setScheme();
+        // Qt applies window styles while showing the dialog; resolve its final palette afterwards.
+        QTimer::singleShot(0, this, [this, scheme, setScheme] {
+            scheme->setCurrentIndex(waveformColorScheme(window()->palette()) == WaveformColorScheme::Dark ? 1 : 0);
+            setScheme();
+        });
         refresh();
     }
 
@@ -148,17 +165,23 @@ private:
         preset_->setCurrentIndex(preset_->findData(editor_->settings().preset));
         const auto valid = editor_->valid();
         status_->setText(valid
-            ? tr("Sample waveforms. Choose OK to apply the style to your project.")
-            : tr("Correct the color or line width in Settings to update the preview."));
+            ? (compact_ ? tr("Preview only. Choose OK to apply.")
+                        : tr("Sample waveforms. Choose OK to apply the style to your project."))
+            : tr("Correct the fill color or line width to update the preview."));
         status_->setProperty("waveState", valid ? "" : "error");
         if (!valid) return;
-        storeSignalStyleSettings(project_.extensions, editor_->settings());
+        project_.extensions = initialExtensions_;
+        if (!compact_ || editor_->settings() != initialStyle_)
+            storeSignalStyleSettings(project_.extensions, editor_->settings());
         canvas_->refreshModel();
         canvas_->fitScenario();
     }
 
     QPointer<SignalStyleEditor> editor_;
     Project project_;
+    SignalStyleSettings initialStyle_;
+    JsonExtensions initialExtensions_;
+    bool compact_;
     WaveCanvas* canvas_;
     QComboBox* preset_;
     QLabel* status_;
@@ -168,5 +191,10 @@ private:
 QWidget* createSignalStylePreviewPage(SignalStyleEditor* editor, QWidget* parent)
 {
     return new StylePreviewPage(editor, parent);
+}
+
+QWidget* createSignalStylePreviewPage(SignalStyleEditor* editor, const Project& project, QWidget* parent)
+{
+    return new StylePreviewPage(editor, parent, &project);
 }
 }

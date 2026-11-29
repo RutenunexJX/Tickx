@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(Tickx VERSION 0.15.10 LANGUAGES CXX)
+project(Tickx VERSION 0.15.11 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 
@@ -184,14 +184,15 @@ target_link_libraries(wavesim PUBLIC waveintegration waveimport waveproject Qt6:
 wave_enable_warnings(wavesim)
 
 add_library(wavegenerate STATIC
-    src/wavegenerate/src/generation.cpp
+    src/wavegenerate/src/appearance.cpp
+    src/wavegenerate/src/waveform_painter.cpp
     src/wavegenerate/src/export.cpp
 )
 target_include_directories(wavegenerate
     PUBLIC src/wavegenerate/include
 )
 target_link_libraries(wavegenerate
-    PUBLIC wavecore wavevalidate Qt6::Core Qt6::Gui Qt6::Svg
+    PUBLIC wavecore Qt6::Core Qt6::Gui Qt6::Svg
 )
 wave_enable_warnings(wavegenerate)
 
@@ -213,6 +214,8 @@ add_library(wavewidgets SHARED
     src/app/signal_style.h
     src/app/signal_style_preview.cpp
     src/app/signal_style_preview.h
+    src/app/signal_style_dialog.cpp
+    src/app/signal_style_dialog.h
     src/app/ui_controls.cpp
     src/app/ui_feedback.cpp
     src/app/ui_icons.cpp
@@ -269,7 +272,10 @@ add_executable(Tickx WIN32
     resources/wave-workbench.qrc
 )
 if(WIN32)
-    target_sources(Tickx PRIVATE resources/wave-workbench.rc)
+    find_package(Qt6 6.10.2 EXACT REQUIRED COMPONENTS Network)
+    target_sources(Tickx PRIVATE resources/wave-workbench.rc
+        src/app/deskgrid_session.cpp src/app/deskgrid_session.h)
+    target_link_libraries(Tickx PRIVATE Qt6::Network user32)
     configure_file(resources/tickx-version.rc.in "${CMAKE_CURRENT_BINARY_DIR}/tickx-version.rc" @ONLY)
     target_sources(Tickx PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/tickx-version.rc")
 endif()

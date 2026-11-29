@@ -87,6 +87,8 @@ string(JSON alternative_scenario
 string(JSON multi_json
        SET "${source_json}" scenarios 1
        "${alternative_scenario}")
+string(JSON multi_json SET "${multi_json}" waveWorkbench.signalAppearance
+       [[{"preset":"blueprint"}]])
 file(WRITE "${multi_project}" "${multi_json}")
 file(TO_CMAKE_PATH
     "${OUTPUT}-missing-trace.vcd"
@@ -333,9 +335,15 @@ file(GLOB generated_id_artifacts
      "${generate_id_dir}/*")
 list(LENGTH generated_id_artifacts
      generated_id_artifact_count)
-if(NOT generated_id_artifact_count EQUAL 7)
+if(NOT generated_id_artifact_count EQUAL 2
+   OR NOT EXISTS "${generate_id_dir}/Alternative_timing.svg"
+   OR NOT EXISTS "${generate_id_dir}/Alternative_timing.png")
     message(FATAL_ERROR
-        "wave-generate did not write the seven-artifact bundle")
+        "wave-generate did not export the two waveform images")
+endif()
+file(READ "${generate_id_dir}/Alternative_timing.svg" generated_svg)
+if(NOT generated_svg MATCHES "#(edf5fe|112b46)")
+    message(FATAL_ERROR "wave-generate did not render the saved Blueprint appearance")
 endif()
 
 execute_process(

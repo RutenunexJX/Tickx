@@ -1,4 +1,5 @@
 #include "ui_controls.h"
+#include "wave/waveform_painter.h"
 
 #include <QApplication>
 #include <QIconEngine>
@@ -133,14 +134,9 @@ void drawIcon(QPainter& painter, Icon name)
         outline({{3, 8}, {21, 8}, {17, 4}});
         outline({{21, 16}, {3, 16}, {7, 20}}); break;
     case Icon::Reserved:
-        box(5, 10, 14, 11);
-        { QPainterPath arch; arch.moveTo(8, 10); arch.lineTo(8, 7);
-          arch.cubicTo(8, 1, 16, 1, 16, 7); arch.lineTo(16, 10); painter.drawPath(arch); }
-        line(12, 14, 12, 17); break;
     case Icon::DontCare:
-        { QPainterPath eye; eye.moveTo(2, 12); eye.cubicTo(7, 3, 17, 3, 22, 12);
-          eye.cubicTo(17, 21, 7, 21, 2, 12); painter.drawPath(eye); }
-        circle(12, 12, 3); line(3, 3, 21, 21); break;
+        paintBusStateIcon(painter, name == Icon::Reserved, QRect(0, 0, 24, 24), painter.pen().color());
+        break;
     case Icon::Unknown:
         circle(12, 12, 9); line(8, 8, 16, 16); line(16, 8, 8, 16); break;
     case Icon::HighImpedance:

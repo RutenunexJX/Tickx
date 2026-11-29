@@ -660,7 +660,7 @@ void installTitleMenus(QMainWindow* window)
     bar->setAppBarHeight(40);
     bar->setWindowButtonFlags(ElaAppBarType::MinimizeButtonHint | ElaAppBarType::MaximizeButtonHint | ElaAppBarType::CloseButtonHint);
     bar->setIsDefaultClosed(false);
-    QObject::connect(bar, &ElaAppBar::closeButtonClicked, window, &QWidget::close);
+    QObject::connect(bar, &ElaAppBar::closeButtonClicked, window, &QWidget::close, Qt::QueuedConnection);
     auto* systemMenu = menu(bar);
     systemMenu->setObjectName(QStringLiteral("WindowSystemMenu"));
     auto* restore = systemMenu->addAction(QMainWindow::tr("Restore"), window, &QWidget::showNormal);

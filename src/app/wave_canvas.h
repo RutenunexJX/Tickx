@@ -1125,27 +1125,8 @@ private:
         const LaneLayout& layout,
         Tick visibleStart,
         Tick visibleEnd);
-    void drawClock(
-        class QPainter& painter,
-        const Lane& lane,
-        const QRect& rect,
-        Tick visibleStart,
-        Tick visibleEnd,
-        bool preview = false);
-    void drawBitSegments(
-        class QPainter& painter,
-        const Lane& lane,
-        const QRect& rect,
-        Tick visibleStart,
-        Tick visibleEnd,
-        bool preview = false);
-    void drawBusSegments(
-        class QPainter& painter,
-        const Lane& lane,
-        const QRect& rect,
-        Tick visibleStart,
-        Tick visibleEnd,
-        bool preview = false);
+    void drawLaneWaveform(QPainter& painter, const Lane& lane, const QRect& rect,
+                          Tick start, Tick end, bool preview = false);
     void drawScenarioOverlays(
         class QPainter& painter,
         Tick visibleStart,

@@ -5,6 +5,10 @@ Desktop application
   Tickx.exe --version
   Repository: https://github.com/RutenunexJX/Tickx
 
+Waveform image export
+  File > Export writes an SVG and a PNG using the current editor style.
+  All ten style presets are available. CLI exports use the style saved in the project.
+
 Existing user data
   The legacy WaveWorkbench / Wave Workbench settings and recovery identity is retained.
   Existing .wave.json projects, CLI commands, environment variables and wavewidgets ABI are compatible.

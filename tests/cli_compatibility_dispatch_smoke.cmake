@@ -92,9 +92,11 @@ if(NOT generate_result EQUAL 0)
 endif()
 file(GLOB generated_artifacts "${OUTPUT}/generated/*")
 list(LENGTH generated_artifacts generated_count)
-if(NOT generated_count EQUAL 7)
+if(NOT generated_count EQUAL 2
+   OR NOT EXISTS "${OUTPUT}/generated/Request_acknowledge.svg"
+   OR NOT EXISTS "${OUTPUT}/generated/Request_acknowledge.png")
     message(FATAL_ERROR
-        "wave-cli generate produced ${generated_count} artifacts instead of 7")
+        "wave-cli generate produced ${generated_count} files instead of two waveform images")
 endif()
 
 execute_process(

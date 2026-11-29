@@ -32,86 +32,8 @@ double relativeLuminance(const QColor& color) noexcept
 
 } // namespace
 
-WaveformTheme waveformTheme(const WaveformColorScheme scheme)
-{
-    if (scheme == WaveformColorScheme::Dark) {
-        return {
-            QColor(QStringLiteral("#0B1020")),
-            QColor(QStringLiteral("#0F172A")),
-            QColor(QStringLiteral("#151F33")),
-            QColor(QStringLiteral("#1D2940")),
-            QColor(QStringLiteral("#3B4A64")),
-            QColor(QStringLiteral("#273650")),
-            QColor(QStringLiteral("#3B4A64")),
-            QColor(QStringLiteral("#F1F5FB")),
-            QColor(QStringLiteral("#A8B4C7")),
-            QColor(QStringLiteral("#47D18C")),
-            QColor(QStringLiteral("#4FA3FF")),
-            QColor(QStringLiteral("#A99EFF")),
-            QColor(QStringLiteral("#FFC857")),
-            QColor(QStringLiteral("#47D18C")),
-            QColor(QStringLiteral("#69B8FF")),
-            QColor(QStringLiteral("#FF7A90")),
-            QColor(QStringLiteral("#FFC857")),
-            QColor(QStringLiteral("#332E6B")),
-            QColor(QStringLiteral("#A99EFF")),
-            QColor(QStringLiteral("#47D18C")),
-            QColor(QStringLiteral("#FF7A90")),
-            QColor(QStringLiteral("#8B7CFF")),
-            QColor(QStringLiteral("#4FA3FF")),
-            QColor(QStringLiteral("#FFFFFF")),
-            QColor(QStringLiteral("#47D18C")),
-            QColor(QStringLiteral("#FFC857")),
-            QColor(QStringLiteral("#FF7A90")),
-            QColor(QStringLiteral("#69B8FF")),
-            QColor(QStringLiteral("#12392C")),
-            QColor(QStringLiteral("#44330F")),
-            QColor(QStringLiteral("#47202A")),
-            QColor(QStringLiteral("#173451")),
-        };
-    }
-    return {
-        QColor(QStringLiteral("#EFF2F8")),
-        QColor(QStringLiteral("#FBFCFF")),
-        QColor(QStringLiteral("#F3F5FA")),
-        QColor(QStringLiteral("#FFFFFF")),
-        QColor(QStringLiteral("#C6CFDE")),
-        QColor(QStringLiteral("#DCE3ED")),
-        QColor(QStringLiteral("#C6CFDE")),
-        QColor(QStringLiteral("#1C2433")),
-        QColor(QStringLiteral("#59667A")),
-        QColor(QStringLiteral("#18794E")),
-        QColor(QStringLiteral("#2368D8")),
-        QColor(QStringLiteral("#5B4DD6")),
-        QColor(QStringLiteral("#8A5A00")),
-        QColor(QStringLiteral("#18794E")),
-        QColor(QStringLiteral("#165DA8")),
-        QColor(QStringLiteral("#B4233A")),
-        QColor(QStringLiteral("#8A5A00")),
-        QColor(QStringLiteral("#E4E1FF")),
-        QColor(QStringLiteral("#5141CF")),
-        QColor(QStringLiteral("#18794E")),
-        QColor(QStringLiteral("#B4233A")),
-        QColor(QStringLiteral("#5B4DD6")),
-        QColor(QStringLiteral("#2368D8")),
-        QColor(QStringLiteral("#18152E")),
-        QColor(QStringLiteral("#18794E")),
-        QColor(QStringLiteral("#8A5A00")),
-        QColor(QStringLiteral("#B4233A")),
-        QColor(QStringLiteral("#165DA8")),
-        QColor(QStringLiteral("#E2F5EB")),
-        QColor(QStringLiteral("#FFF1CC")),
-        QColor(QStringLiteral("#FDE8EC")),
-        QColor(QStringLiteral("#E2F0FF")),
-    };
-}
-
-WaveformColorScheme waveformColorScheme(const QPalette& palette)
-{
-    return palette.color(QPalette::Window).lightnessF() < 0.45
-        ? WaveformColorScheme::Dark
-        : WaveformColorScheme::Light;
-}
+WaveformTheme waveformTheme(WaveformColorScheme scheme) { return appearance::theme(scheme); }
+WaveformColorScheme waveformColorScheme(const QPalette& palette) { return appearance::colorScheme(palette); }
 
 WaveformMetrics waveformMetrics() noexcept
 {
