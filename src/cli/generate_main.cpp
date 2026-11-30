@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QStringList>
 
 #include <iostream>
 #include <optional>
@@ -16,9 +17,22 @@ void printUsage()
 {
     std::cerr
         << "Usage: wave-generate <project.wave.json> <output-directory> "
-           "[--scenario=SELECTOR]\n"
-           "       wave-generate <project.wave.json> <output-directory> "
-           "[legacy-scenario-id]\n";
+           "[--scenario=SELECTOR | legacy-scenario-id] [--images-only]\n";
+}
+
+QString firstLegacyArtifact(const QDir& directory, const QString& baseName)
+{
+    const QStringList names{
+        baseName + QStringLiteral("_tb.sv"),
+        baseName + QStringLiteral("_assertions.sv"),
+        QStringLiteral("test_") + baseName + QStringLiteral(".py"),
+        baseName + QStringLiteral(".pdf"),
+        baseName + QStringLiteral(".wavedrom.json"),
+    };
+    for (const auto& name : names) {
+        if (QFileInfo(directory.filePath(name)).isFile()) return name;
+    }
+    return {};
 }
 
 } // namespace
@@ -35,6 +49,7 @@ int main(int argc, char* argv[])
 
     std::optional<QString> scenarioSelector;
     std::optional<QString> legacyScenarioId;
+    bool imagesOnly = false;
     for (int index = 3; index < arguments.size(); ++index) {
         const auto& argument = arguments[index];
         if (argument.startsWith(QStringLiteral("--scenario="))) {
@@ -44,6 +59,8 @@ int main(int argc, char* argv[])
             }
             scenarioSelector =
                 argument.mid(QStringLiteral("--scenario=").size());
+        } else if (argument == QStringLiteral("--images-only")) {
+            imagesOnly = true;
         } else if (argument.startsWith(QStringLiteral("--"))) {
             std::cerr << "Unknown option: "
                       << argument.toStdString() << '\n';
@@ -85,6 +102,24 @@ int main(int argc, char* argv[])
     const auto& scenario =
         project.scenarios.at(*scenarioIndex);
 
+    auto baseName =
+        QString::fromStdString(
+            wave::sanitizeIdentifier(scenario.name));
+    if (baseName.isEmpty()) {
+        baseName =
+            QString::fromStdString(
+                wave::sanitizeIdentifier(scenario.id));
+    }
+    if (!imagesOnly) {
+        const auto legacyFile = firstLegacyArtifact(QDir(outputDirectory), baseName);
+        if (!legacyFile.isEmpty()) {
+            std::cerr << "Output directory contains " << legacyFile.toStdString()
+                      << ", a filename used by earlier Tickx exports. Choose a new directory "
+                         "or pass --images-only to update just the SVG and PNG.\n";
+            return 4;
+        }
+    }
+
     wave::ExportOptions options;
     options.colorScheme = wave::appearance::colorScheme(application.palette());
     const auto result =
@@ -96,14 +131,6 @@ int main(int argc, char* argv[])
         return 3;
     }
 
-    auto baseName =
-        QString::fromStdString(
-            wave::sanitizeIdentifier(scenario.name));
-    if (baseName.isEmpty()) {
-        baseName =
-            QString::fromStdString(
-                wave::sanitizeIdentifier(scenario.id));
-    }
     QString writeError;
     if (!wave::writeArtifactBundleAtomic(
             *result.artifacts,

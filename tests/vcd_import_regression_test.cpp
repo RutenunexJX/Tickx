@@ -208,6 +208,26 @@ private slots:
         QVERIFY(!result.index.has_value());
     }
 
+    void csvAcceptsUtf8BomOnlyAtStartOfFile()
+    {
+        const std::string bom = "\xEF\xBB\xBF";
+        const std::string csv = "time[ns],data\r\n0,0\r\n10,1\r\n";
+        std::istringstream plain(csv);
+        const auto expected = wave::parseCsv(plain, options());
+        QVERIFY(expected.ok());
+        for (const auto& prefix : {bom, bom + "# trace\r\n"}) {
+            std::istringstream input(prefix + csv);
+            const auto actual = wave::parseCsv(input, options());
+            QVERIFY2(actual.ok(), actual.errorSummary().c_str());
+            QVERIFY(actual.index->traceSignals == expected.index->traceSignals);
+            QCOMPARE(actual.index->endTick, expected.index->endTick);
+        }
+        std::istringstream misplaced("\r\n" + bom + csv);
+        const auto invalid = wave::parseCsv(misplaced, options());
+        QVERIFY(!invalid.ok());
+        QCOMPARE(invalid.diagnostics.back().line, std::size_t{2});
+    }
+
     void invalidTimestampAndCsvRange()
     {
         const auto invalid = parse(header + "#0 0!\n#invalid 1!\n");

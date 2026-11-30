@@ -537,6 +537,7 @@ add_test(
     COMMAND wave-generate
             "${CMAKE_SOURCE_DIR}/examples/handshake/project.wave.json"
             "${CMAKE_BINARY_DIR}/cli-generated"
+            --images-only
 )
 add_test(
     NAME wave-compare-smoke

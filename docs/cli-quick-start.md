@@ -49,6 +49,8 @@
   .\examples\handshake\project.wave.json .\workspace-manifest.json
 ```
 
+从 0.15.10 或更早版本升级时，请选用新的导出目录。若目录中有当前场景的旧版产物，`generate` 返回退出码 4 并给出文件名。要保留这些文件并原地更新 SVG 和 PNG，可显式传入 `--images-only`。
+
 既有脚本仍可直接调用 `wave-generate.exe`、`wave-compare.exe` 和 `wave-bridge.exe`。
 完整参数、JSON 字段、选择器和退出码见 [automation-cli.md](automation-cli.md)。
 

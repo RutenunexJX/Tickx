@@ -99,6 +99,28 @@ if(NOT generated_count EQUAL 2
         "wave-cli generate produced ${generated_count} files instead of two waveform images")
 endif()
 
+set(mixed "${OUTPUT}/mixed")
+file(MAKE_DIRECTORY "${mixed}")
+set(legacy "${mixed}/Request_acknowledge_tb.sv")
+file(WRITE "${legacy}" "old testbench")
+execute_process(
+    COMMAND "${WAVE_CLI}" generate "${PROJECT}" "${mixed}"
+    RESULT_VARIABLE mixed_result ERROR_VARIABLE mixed_error
+)
+if(NOT mixed_result EQUAL 4 OR NOT mixed_error MATCHES "--images-only"
+   OR EXISTS "${mixed}/Request_acknowledge.svg" OR EXISTS "${mixed}/Request_acknowledge.png")
+    message(FATAL_ERROR "A mixed output directory must require explicit image-only export: ${mixed_error}")
+endif()
+execute_process(
+    COMMAND "${WAVE_CLI}" generate "${PROJECT}" "${mixed}" --images-only
+    RESULT_VARIABLE images_result ERROR_VARIABLE images_error
+)
+file(READ "${legacy}" retained)
+if(NOT images_result EQUAL 0 OR NOT retained STREQUAL "old testbench"
+   OR NOT EXISTS "${mixed}/Request_acknowledge.svg" OR NOT EXISTS "${mixed}/Request_acknowledge.png")
+    message(FATAL_ERROR "Image-only export failed to preserve the earlier output: ${images_error}")
+endif()
+
 execute_process(
     COMMAND "${WAVE_CLI}" compare "${PROJECT}" "${OUTPUT}/compare"
     RESULT_VARIABLE compare_result

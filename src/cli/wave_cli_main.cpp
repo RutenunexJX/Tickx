@@ -152,7 +152,7 @@ const std::array<CompatibilityCommand, 3>& compatibilityCommands()
         {
             QStringLiteral("generate"),
             QStringLiteral("wave-generate"),
-            QStringLiteral("Export the scenario as SVG and PNG waveform images."),
+            QStringLiteral("Export SVG and PNG waveform images. Use --images-only to keep earlier artifacts in the output directory."),
             false,
         },
         {

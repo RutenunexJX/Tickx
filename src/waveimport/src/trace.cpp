@@ -835,8 +835,12 @@ TraceParseResult parseCsv(std::istream& input, const TraceParseOptions& options)
     }
     std::string line;
     std::size_t lineNumber = 0;
+    constexpr std::string_view utf8Bom{"\xEF\xBB\xBF"};
     while (std::getline(input, line)) {
         ++lineNumber;
+        if (lineNumber == 1 && line.starts_with(utf8Bom)) {
+            line.erase(0, utf8Bom.size());
+        }
         line = trim(std::move(line));
         if (!line.empty() && !line.starts_with('#')) break;
     }
