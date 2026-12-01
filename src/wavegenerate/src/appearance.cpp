@@ -13,7 +13,7 @@ namespace wave {
 WaveformTheme appearance::theme(const WaveformColorScheme scheme)
 {
     if (scheme == WaveformColorScheme::Dark) {
-        return {
+        static const WaveformTheme dark{
             QColor(QStringLiteral("#0B1020")),
             QColor(QStringLiteral("#0F172A")),
             QColor(QStringLiteral("#151F33")),
@@ -47,8 +47,9 @@ WaveformTheme appearance::theme(const WaveformColorScheme scheme)
             QColor(QStringLiteral("#47202A")),
             QColor(QStringLiteral("#173451")),
         };
+        return dark;
     }
-    return {
+    static const WaveformTheme light{
         QColor(QStringLiteral("#EFF2F8")),
         QColor(QStringLiteral("#FBFCFF")),
         QColor(QStringLiteral("#F3F5FA")),
@@ -82,6 +83,7 @@ WaveformTheme appearance::theme(const WaveformColorScheme scheme)
         QColor(QStringLiteral("#FDE8EC")),
         QColor(QStringLiteral("#E2F0FF")),
     };
+    return light;
 }
 
 WaveformColorScheme appearance::colorScheme(const QPalette& palette)

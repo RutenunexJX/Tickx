@@ -27,6 +27,11 @@ struct ProjectLoadResult {
     const Project& project,
     const QString& filePath,
     QString* error = nullptr);
+[[nodiscard]] bool saveProjectFileAtomic(
+    const Project& project,
+    const QString& filePath,
+    QString* error,
+    QByteArray* committedBytes);
 
 [[nodiscard]] ProjectLoadResult loadProjectDirectory(const QString& directoryPath);
 [[nodiscard]] bool saveProjectDirectory(

@@ -1153,6 +1153,9 @@ void WaveCanvas::setSignalHeaderWidth(const int width)
 
 void WaveCanvas::setDifferenceRanges(std::vector<DifferenceRange> ranges)
 {
+    std::stable_sort(ranges.begin(), ranges.end(), [](const DifferenceRange& left, const DifferenceRange& right) {
+        return left.laneId < right.laneId;
+    });
     differenceRanges_ = std::move(ranges);
     viewport()->update();
 }
@@ -6064,10 +6067,11 @@ void WaveCanvas::paintEvent(QPaintEvent* event)
             visibleStart,
             visibleEnd);
         const auto& lane = scenario_->lanes.at(layout.laneIndex);
-        for (const auto& range : differenceRanges_) {
-            if (range.laneId != lane.id
-                || range.end <= visibleStart
-                || range.start >= visibleEnd) {
+        const auto firstRange = std::lower_bound(differenceRanges_.begin(), differenceRanges_.end(), lane.id,
+            [](const DifferenceRange& range, const std::string& id) { return range.laneId < id; });
+        for (auto it = firstRange; it != differenceRanges_.end() && it->laneId == lane.id; ++it) {
+            const auto& range = *it;
+            if (range.end <= visibleStart || range.start >= visibleEnd) {
                 continue;
             }
             const auto left = xAtTick(std::max(range.start, visibleStart));
@@ -6083,8 +6087,8 @@ void WaveCanvas::paintEvent(QPaintEvent* event)
             painter.setPen(QPen(QColor(198, 40, 40, 150), 1));
             painter.drawRect(highlight.adjusted(0, 0, -1, -1));
         }
-        if (externalUpdateLaneIds.contains(
-                QString::fromStdString(lane.id))) {
+        if (!externalUpdateLaneIds.isEmpty()
+            && externalUpdateLaneIds.contains(QString::fromStdString(lane.id))) {
             const QRect highlight(
                 1,
                 screenTop + 1,

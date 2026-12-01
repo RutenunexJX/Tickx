@@ -1024,6 +1024,7 @@ set_tests_properties(
     wave-simulation-controls-smoke wave-simulation-stop-smoke
     PROPERTIES
         DEPENDS wave-fixed-fixture-cli-smoke
+        RESOURCE_LOCK wave_fixed_fixture_result_project
         TIMEOUT 20
 )
 add_test(

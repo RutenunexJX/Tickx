@@ -11832,7 +11832,8 @@ bool MainWindow::writeToPath(const QString& path, QString* automationError)
     }
 
     QString error;
-    if (!saveProjectFileAtomic(savedProject, path, &error)) {
+    QByteArray committedBytes;
+    if (!saveProjectFileAtomic(savedProject, path, &error, &committedBytes)) {
         if (automationError) *automationError = error;
         else ui::MessageBox::critical(this, tr("Save failed"), error);
         return false;
@@ -11844,7 +11845,7 @@ bool MainWindow::writeToPath(const QString& path, QString* automationError)
     projectFile_ = path;
     loadedProjectRevision_ = {
         ProjectFileRevision::State::Present,
-        QCryptographicHash::hash(serializeProject(project_), QCryptographicHash::Sha256),
+        QCryptographicHash::hash(committedBytes, QCryptographicHash::Sha256),
     };
     rememberProjectPath(projectFile_);
     rememberActiveScenario();

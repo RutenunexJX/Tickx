@@ -267,7 +267,9 @@ private slots:
 
         QVERIFY2(wave::saveProjectFileAtomic(original, path, &error), qPrintable(error));
         QCOMPARE(readBytes(path), wave::serializeProject(original));
-        QVERIFY2(wave::saveProjectFileAtomic(replacement, path, &error), qPrintable(error));
+        QByteArray committed;
+        QVERIFY2(wave::saveProjectFileAtomic(replacement, path, &error, &committed), qPrintable(error));
+        QCOMPARE(committed, readBytes(path));
         QCOMPARE(readBytes(path), wave::serializeProject(replacement));
         QCOMPARE(directoryEntries(directory.path()), QStringList{QStringLiteral("project.wave.json")});
     }
@@ -286,8 +288,10 @@ private slots:
 
         NativeHandle lock(openWithoutDeleteShare(path));
         QVERIFY2(lock.valid(), qPrintable(QStringLiteral("CreateFileW failed: %1").arg(GetLastError())));
-        QVERIFY(!wave::saveProjectFileAtomic(replacement, path, &error));
+        QByteArray committed = readBytes(path);
+        QVERIFY(!wave::saveProjectFileAtomic(replacement, path, &error, &committed));
         QVERIFY(!error.isEmpty());
+        QCOMPARE(committed, wave::serializeProject(original));
         QCOMPARE(readBytes(path), wave::serializeProject(original));
         QCOMPARE(directoryEntries(directory.path()), entriesBefore);
 

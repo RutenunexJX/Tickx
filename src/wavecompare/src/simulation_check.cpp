@@ -8,11 +8,6 @@
 namespace wave {
 namespace {
 
-const Lane* laneForId(const Scenario& scenario, const std::string& laneId)
-{
-    return findLane(scenario, laneId);
-}
-
 struct ResolvedSignal {
     const Lane* lane{nullptr};
     const TraceSignal* signal{nullptr};
@@ -26,7 +21,7 @@ ResolvedSignal resolveSignal(
     const std::string& laneId)
 {
     ResolvedSignal result;
-    result.lane = laneForId(scenario, laneId);
+    result.lane = findLane(scenario, laneId);
     if (!result.lane) {
         result.error = "lane '" + laneId + "' does not exist";
         return result;
@@ -37,7 +32,7 @@ ResolvedSignal resolveSignal(
             + "' has no configured actual signal mapping";
         return result;
     }
-    result.signal = mappedTraceSignal(reference, trace, laneId);
+    result.signal = trace.findSignal(mapping->second);
     if (!result.signal) {
         result.error = "mapped actual signal '" + mapping->second
             + "' for lane '" + result.lane->name
@@ -54,11 +49,9 @@ ResolvedSignal resolveSignal(
 }
 
 std::optional<std::string> normalizedTraceValue(
-    const Lane& sourceLane,
+    const Lane& lane,
     const std::string& value)
 {
-    auto lane = sourceLane;
-    if (lane.kind == LaneKind::Clock) lane.kind = LaneKind::Bit;
     return laneValueBits(lane, value, LaneValueEncoding::BinaryTrace);
 }
 
@@ -91,9 +84,9 @@ std::optional<std::vector<Tick>> edgeTicks(
     std::string& error)
 {
     std::vector<Tick> result;
-    for (std::size_t index = 1; index < signal.transitions.size(); ++index) {
+    const auto [first, last] = signal.visibleRange(start, end, false);
+    for (auto index = std::max<std::size_t>(1, first); index < last; ++index) {
         const auto& transition = signal.transitions[index];
-        if (transition.tick < start) continue;
         if (transition.tick >= end) break;
         const auto matched = transitionMatchesEdge(
             lane,

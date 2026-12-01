@@ -61,10 +61,10 @@ WaveformColorScheme colorScheme(const QPalette& palette);
 }
 
 struct WAVE_APPEARANCE_API SignalStyleSettings {
-    QString preset{"inherit"};
-    QString edge{"preset"};
-    QString corners{"preset"};
-    QString palette{"inherit"};
+    QString preset{QStringLiteral("inherit")};
+    QString edge{QStringLiteral("preset")};
+    QString corners{QStringLiteral("preset")};
+    QString palette{QStringLiteral("inherit")};
     double stroke{0};
     QColor fill;
     [[nodiscard]] bool operator==(const SignalStyleSettings&) const = default;

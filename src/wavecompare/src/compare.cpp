@@ -1,4 +1,5 @@
 #include "wave/compare.h"
+#include "wave/id_index.h"
 #include "wave/validation.h"
 
 #include <algorithm>
@@ -6,6 +7,7 @@
 #include <cctype>
 #include <cmath>
 #include <iomanip>
+#include <iterator>
 #include <limits>
 #include <sstream>
 
@@ -78,6 +80,10 @@ bool valuesMatchImpl(
         lane,
         actual,
         LaneValueEncoding::BinaryTrace);
+    if (expectedBits && actualBits && rule.xHandling == XHandling::Exact
+        && (lane.width <= 1 || rule.busMask.empty())) {
+        return *expectedBits == *actualBits;
+    }
     const auto mask = maskBits(lane.width > 1 ? rule.busMask : std::string{}, lane.width);
     if (!expectedBits || !actualBits || !mask) {
         return upper(trim(expected)) == upper(trim(actual));
@@ -159,9 +165,7 @@ std::optional<bool> actualValueEquals(
         return sampled->value == literal;
     }
 
-    Lane literalLane = lane;
-    if (lane.kind == LaneKind::Clock) literalLane.kind = LaneKind::Bit;
-    const auto literalValidation = validateLaneValue(literalLane, literal);
+    const auto literalValidation = validateSampleValue(lane, literal);
     if (!literalValidation.valid) {
         error = "literal '" + std::string(literal) + "' is invalid for lane '"
             + lane.name + "': " + literalValidation.error;
@@ -321,20 +325,21 @@ std::optional<Tick> nearestMatchingTransition(
     const Tick start,
     const Tick end)
 {
-    std::optional<Tick> nearest;
-    std::uint64_t nearestDistance = std::numeric_limits<std::uint64_t>::max();
     const auto transitions = signal.visibleTransitions(start, end, false);
-    for (const auto& transition : transitions) {
-        if (!valuesMatchImpl(lane, event.value, transition.value, rule)) continue;
-        const auto distance = transition.tick >= event.tick
-            ? static_cast<std::uint64_t>(transition.tick - event.tick)
-            : static_cast<std::uint64_t>(event.tick - transition.tick);
-        if (!nearest || distance < nearestDistance) {
-            nearest = transition.tick;
-            nearestDistance = distance;
-        }
+    auto right = std::lower_bound(transitions.begin(), transitions.end(), event.tick,
+        [](const TraceTransition& transition, Tick tick) { return transition.tick < tick; });
+    auto left = right;
+    const auto anchor = static_cast<std::uint64_t>(event.tick);
+    while (left != transitions.begin() || right != transitions.end()) {
+        // Equal distances resolve to the earlier tick, as in chronological order.
+        const bool takeLeft = right == transitions.end()
+            || (left != transitions.begin()
+                && anchor - static_cast<std::uint64_t>(std::prev(left)->tick)
+                    <= static_cast<std::uint64_t>(right->tick) - anchor);
+        const auto& candidate = takeLeft ? *--left : *right++;
+        if (valuesMatchImpl(lane, event.value, candidate.value, rule)) return candidate.tick;
     }
-    return nearest;
+    return std::nullopt;
 }
 
 std::optional<Tick> firstMatchingTransitionAtOrAfter(
@@ -469,9 +474,12 @@ CompareResult compareScenario(
     }
 
     if (options.relationOnly) {
+        if (scenario.relations.empty()) return result;
+        const IdIndex<Event> events(scenario.events);
+        const IdIndex<Lane> lanes(scenario.lanes);
         for (const auto& relation : scenario.relations) {
-            const auto* sourceEvent = findEvent(scenario, relation.sourceEventId);
-            const auto* sourceLane = sourceEvent ? findLane(scenario, sourceEvent->laneId) : nullptr;
+            const auto* sourceEvent = events.find(relation.sourceEventId).first;
+            const auto* sourceLane = sourceEvent ? lanes.find(sourceEvent->laneId).first : nullptr;
             const auto* sourceSignal = sourceLane
                 ? mappedSignalImpl(reference, trace, sourceLane->id)
                 : nullptr;
@@ -540,7 +548,7 @@ CompareResult compareScenario(
                 if (!condition.ok()) {
                     const auto* conditionLane = condition.laneId.empty()
                         ? sourceLane
-                        : findLane(scenario, condition.laneId);
+                        : lanes.find(condition.laneId).first;
                     const auto* conditionSignal = conditionLane
                         ? mappedSignalImpl(reference, trace, conditionLane->id)
                         : nullptr;
@@ -578,9 +586,9 @@ CompareResult compareScenario(
                 }
             }
 
-            const auto* targetEvent = findEvent(scenario, relation.targetEventId);
+            const auto* targetEvent = events.find(relation.targetEventId).first;
             const auto* targetLane = targetEvent
-                ? findLane(scenario, targetEvent->laneId)
+                ? lanes.find(targetEvent->laneId).first
                 : nullptr;
             const auto* targetSignal = targetLane
                 ? mappedSignalImpl(reference, trace, targetLane->id)
@@ -734,37 +742,12 @@ CompareResult compareScenario(
             if (clock && clock->isValid()) {
                 addClockBoundaries(*clock, result.start, result.end, boundaries);
             }
-            const auto begin = std::lower_bound(
-                lane.segments.begin(),
-                lane.segments.end(),
-                result.start,
-                [](const Segment& segment, const Tick tick) {
-                    return segment.end <= tick;
-                });
-            for (auto iterator = begin;
-                 iterator != lane.segments.end() && iterator->start < result.end;
-                 ++iterator) {
-                if (iterator->start > result.start) boundaries.push_back(iterator->start);
-                if (iterator->end > result.start && iterator->end < result.end) {
-                    boundaries.push_back(iterator->end);
-                }
-            }
-        } else {
-            const auto begin = std::lower_bound(
-                lane.segments.begin(),
-                lane.segments.end(),
-                result.start,
-                [](const Segment& segment, const Tick tick) {
-                    return segment.end <= tick;
-                });
-            for (auto iterator = begin;
-                 iterator != lane.segments.end() && iterator->start < result.end;
-                 ++iterator) {
-                if (iterator->start > result.start) boundaries.push_back(iterator->start);
-                if (iterator->end > result.start && iterator->end < result.end) {
-                    boundaries.push_back(iterator->end);
-                }
-            }
+        }
+        const auto begin = std::lower_bound(lane.segments.begin(), lane.segments.end(),
+            result.start, [](const Segment& segment, Tick tick) { return segment.end <= tick; });
+        for (auto it = begin; it != lane.segments.end() && it->start < result.end; ++it) {
+            if (it->start > result.start) boundaries.push_back(it->start);
+            if (it->end > result.start && it->end < result.end) boundaries.push_back(it->end);
         }
         for (const auto& transition : signal->visibleTransitions(result.start, result.end, false)) {
             if (transition.tick > result.start && transition.tick < result.end) {

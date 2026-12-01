@@ -9,11 +9,12 @@
 #include <QJsonParseError>
 #include <QJsonValue>
 #include <QSaveFile>
-#include <QSet>
 #include <QThread>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <initializer_list>
 #include <limits>
 #include <utility>
 
@@ -70,11 +71,11 @@ void applyExtensions(QJsonObject& object, const JsonExtensions& extensions)
     }
 }
 
-JsonExtensions captureExtensions(const QJsonObject& object, const QSet<QString>& known)
+JsonExtensions captureExtensions(const QJsonObject& object, std::initializer_list<QAnyStringView> known)
 {
     JsonExtensions extensions;
     for (auto iterator = object.begin(); iterator != object.end(); ++iterator) {
-        if (!known.contains(iterator.key())) {
+        if (std::find(known.begin(), known.end(), iterator.keyView()) == known.end()) {
             extensions.emplace(stdString(iterator.key()), encodeExtensionValue(iterator.value()));
         }
     }
@@ -332,7 +333,9 @@ std::optional<Lane> laneFromJson(const QJsonValue& value, QString& error)
             error = QStringLiteral("segments must be an array");
             return std::nullopt;
         }
-        for (const auto& item : segmentValue.toArray()) {
+        const auto segments = segmentValue.toArray();
+        lane.segments.reserve(segments.size());
+        for (const auto& item : segments) {
             auto segment = segmentFromJson(item, error);
             if (!segment) return std::nullopt;
             lane.segments.push_back(std::move(*segment));
@@ -592,7 +595,9 @@ std::optional<Scenario> scenarioFromJson(const QJsonValue& value, QString& error
             error = QStringLiteral("%1 must be an array").arg(name);
             return false;
         }
-        for (const auto& item : value.toArray()) {
+        const auto items = value.toArray();
+        destination.reserve(items.size());
+        for (const auto& item : items) {
             auto parsed = parser(item, error);
             if (!parsed) return false;
             destination.push_back(std::move(*parsed));
@@ -947,7 +952,9 @@ std::optional<Project> projectFromJson(const QJsonObject& root, QString& error)
             error = QStringLiteral("%1 must be an array").arg(name);
             return false;
         }
-        for (const auto& item : value.toArray()) {
+        const auto items = value.toArray();
+        destination.reserve(items.size());
+        for (const auto& item : items) {
             auto parsed = parser(item, error);
             if (!parsed) return false;
             destination.push_back(std::move(*parsed));
@@ -1052,6 +1059,15 @@ bool saveProjectFileAtomic(
     const QString& filePath,
     QString* error)
 {
+    return saveProjectFileAtomic(project, filePath, error, nullptr);
+}
+
+bool saveProjectFileAtomic(
+    const Project& project,
+    const QString& filePath,
+    QString* error,
+    QByteArray* committedBytes)
+{
 #ifdef Q_OS_WIN
     // A file watcher or another reader can briefly prevent Windows from
     // replacing an open destination. Bound the wait and keep atomic writes.
@@ -1082,7 +1098,10 @@ bool saveProjectFileAtomic(
                 file.cancelWriting();
                 return false;
             }
-            if (file.commit()) return true;
+            if (file.commit()) {
+                if (committedBytes) *committedBytes = std::move(*data);
+                return true;
+            }
             commitError = file.error();
             commitErrorText = file.errorString();
         }

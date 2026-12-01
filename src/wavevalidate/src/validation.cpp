@@ -1,4 +1,5 @@
 #include "wave/validation.h"
+#include "wave/id_index.h"
 
 #include <algorithm>
 #include <limits>
@@ -106,22 +107,16 @@ void appendLaneClockIssue(
 }
 
 void appendLaneGroupIssue(
-    const Scenario& scenario,
+    const IdIndex<Lane>& lanes,
     const Lane& lane,
     std::vector<ValidationIssue>& issues)
 {
     if (lane.groupId.empty()) return;
 
-    const Lane* target = nullptr;
-    std::size_t targetMatches = 0;
-    for (const auto& candidate : scenario.lanes) {
-        if (candidate.id != lane.groupId) continue;
-        target = &candidate;
-        ++targetMatches;
-    }
+    const auto [target, ambiguous] = lanes.find(lane.groupId);
     const auto valid =
         lane.kind != LaneKind::Group
-        && targetMatches == 1
+        && !ambiguous
         && target
         && target->kind == LaneKind::Group
         && target->id != lane.id;
@@ -130,9 +125,9 @@ void appendLaneGroupIssue(
     std::string message;
     if (lane.kind == LaneKind::Group) {
         message = "Group Lane cannot belong to another Group";
-    } else if (targetMatches == 0) {
+    } else if (!target) {
         message = "Lane Group does not exist";
-    } else if (targetMatches > 1) {
+    } else if (ambiguous) {
         message = "Lane Group ID is ambiguous";
     } else if (target && target->id == lane.id) {
         message = "Lane cannot use itself as its Group";
@@ -150,14 +145,9 @@ void appendLaneGroupIssue(
     });
 }
 
-const Event* uniqueEvent(
-    const Scenario& scenario,
-    std::string_view id,
-    bool& multiple);
-
 void appendRelationClockIssue(
     const Project& project,
-    const Scenario& scenario,
+    const IdIndex<Event>& events,
     const Relation& relation,
     std::vector<ValidationIssue>& issues)
 {
@@ -174,20 +164,9 @@ void appendRelationClockIssue(
                 }));
     if (clockMatches == 1) return;
 
-    const Event* anchor = nullptr;
-    bool multiple = false;
-    anchor = uniqueEvent(
-        scenario,
-        relation.sourceEventId,
-        multiple);
-    if (multiple) anchor = nullptr;
-    if (!anchor) {
-        anchor = uniqueEvent(
-            scenario,
-            relation.targetEventId,
-            multiple);
-        if (multiple) anchor = nullptr;
-    }
+    auto match = events.find(relation.sourceEventId);
+    if (!match.first || match.ambiguous) match = events.find(relation.targetEventId);
+    const Event* anchor = match.ambiguous ? nullptr : match.first;
     issues.push_back({
         ValidationCode::RelationClockDomainInvalid,
         Severity::Error,
@@ -201,35 +180,17 @@ void appendRelationClockIssue(
     });
 }
 
-std::string eventName(const Scenario& scenario, const Event& event)
+std::string eventName(const IdIndex<Lane>& lanes, const Event& event)
 {
-    const auto* lane = findLane(scenario, event.laneId);
+    const auto* lane = lanes.find(event.laneId).first;
     return lane ? lane->name + "@" + std::to_string(event.tick)
                 : event.laneId + "@" + std::to_string(event.tick);
 }
 
-const Event* uniqueEvent(
-    const Scenario& scenario,
-    const std::string_view id,
-    bool& multiple)
-{
-    const Event* match = nullptr;
-    multiple = false;
-    for (const auto& event : scenario.events) {
-        if (event.id != id) continue;
-        if (match) {
-            multiple = true;
-            return match;
-        }
-        match = &event;
-    }
-    return match;
-}
-
-std::string effectiveClockDomain(const Scenario& scenario, const Event& event)
+std::string effectiveClockDomain(const IdIndex<Lane>& lanes, const Event& event)
 {
     if (!event.clockDomainId.empty()) return event.clockDomainId;
-    const auto* lane = findLane(scenario, event.laneId);
+    const auto* lane = lanes.find(event.laneId).first;
     return lane ? lane->clockDomainId : std::string{};
 }
 
@@ -244,13 +205,14 @@ bool actionControlsWaveform(const EventAction action)
 void appendEventCycleIssues(
     const Project& project,
     const Scenario& scenario,
+    const IdIndex<Lane>& lanes,
     std::vector<ValidationIssue>& issues)
 {
     for (const auto& event : scenario.events) {
         if (!event.cycle) continue;
 
         const auto clockDomainId =
-            effectiveClockDomain(scenario, event);
+            effectiveClockDomain(lanes, event);
         const ClockDomain* clock = nullptr;
         std::size_t clockMatches = 0;
         if (!clockDomainId.empty()) {
@@ -332,87 +294,46 @@ void appendEventClockIssues(
     }
 }
 
-bool waveformLinkIdentitiesAreStable(
-    const Scenario& scenario)
-{
-    std::unordered_map<std::string, std::size_t>
-        laneIdCounts;
-    std::unordered_map<std::string, std::size_t>
-        segmentIdCounts;
-    std::unordered_map<std::string, std::size_t>
-        eventIdCounts;
-    for (const auto& lane : scenario.lanes) {
-        if (lane.id.empty()
-            || ++laneIdCounts[lane.id] != 1) {
-            return false;
-        }
-        for (const auto& segment : lane.segments) {
-            if (segment.id.empty()
-                || ++segmentIdCounts[segment.id] != 1) {
-                return false;
-            }
-        }
-    }
-    for (const auto& event : scenario.events) {
-        if (event.id.empty()
-            || ++eventIdCounts[event.id] != 1) {
-            return false;
-        }
-    }
-    return true;
-}
-
 void appendWaveformEventIssues(
     const Scenario& scenario,
+    const IdIndex<Lane>& lanes,
+    const IdIndex<Event>& events,
     std::vector<ValidationIssue>& issues)
 {
-    if (!waveformLinkIdentitiesAreStable(scenario)) {
-        return;
+    if (!lanes.allUniqueAndNonempty() || !events.allUniqueAndNonempty()
+        || std::none_of(scenario.events.begin(), scenario.events.end(), [](const Event& event) {
+               return event.waveformLinked;
+           })) return;
+
+    struct SegmentLink {
+        const Lane* lane;
+        const Segment* segment;
+        std::size_t eventCount = 0;
+    };
+    std::unordered_map<std::string_view, SegmentLink> links;
+    for (const auto& lane : scenario.lanes) {
+        for (const auto& segment : lane.segments) {
+            if (segment.id.empty()
+                || !links.try_emplace(segment.id, SegmentLink{&lane, &segment}).second) {
+                return;
+            }
+        }
     }
     for (const auto& event : scenario.events) {
         if (!event.waveformLinked) continue;
-        const auto* currentLane =
-            findLane(scenario, event.laneId);
-        if (!currentLane) {
-            continue;
-        }
-
-        const Lane* linkedLane = nullptr;
-        const Segment* linkedSegment = nullptr;
-        std::size_t segmentMatches = 0;
-        for (const auto& lane : scenario.lanes) {
-            for (const auto& segment : lane.segments) {
-                if (segment.id
-                    != event.linkedSegmentId) {
-                    continue;
-                }
-                linkedLane = &lane;
-                linkedSegment = &segment;
-                ++segmentMatches;
-            }
-        }
-        const auto linkedEventCount =
-            event.linkedSegmentId.empty()
-            ? std::size_t{0}
-            : static_cast<std::size_t>(
-                  std::count_if(
-                      scenario.events.begin(),
-                      scenario.events.end(),
-                      [&event](const Event& candidate) {
-                          return candidate.waveformLinked
-                              && candidate.linkedSegmentId
-                                  == event.linkedSegmentId;
-                      }));
-        auto mismatch =
-            event.linkedSegmentId.empty()
-            || segmentMatches != 1
-            || !linkedLane
-            || !linkedSegment
-            || linkedEventCount != 1
-            || linkedLane->kind == LaneKind::Clock
-            || linkedLane->kind == LaneKind::Group
+        const auto link = links.find(event.linkedSegmentId);
+        if (link != links.end()) ++link->second.eventCount;
+    }
+    for (const auto& event : scenario.events) {
+        if (!event.waveformLinked || !lanes.find(event.laneId).first) continue;
+        const auto link = links.find(event.linkedSegmentId);
+        auto mismatch = link == links.end() || link->second.eventCount != 1
+            || link->second.lane->kind == LaneKind::Clock
+            || link->second.lane->kind == LaneKind::Group
             || !actionControlsWaveform(event.action);
         if (!mismatch) {
+            const auto* linkedLane = link->second.lane;
+            const auto* linkedSegment = link->second.segment;
             const auto valueValidation =
                 validateLaneValue(
                     *linkedLane,
@@ -486,9 +407,7 @@ std::optional<bool> expectedValueEquals(
         return *sampled == literal;
     }
 
-    Lane literalLane = lane;
-    if (lane.kind == LaneKind::Clock) literalLane.kind = LaneKind::Bit;
-    const auto literalValidation = validateLaneValue(literalLane, literal);
+    const auto literalValidation = validateSampleValue(lane, literal);
     if (!literalValidation.valid) {
         error = "literal '" + std::string(literal) + "' is invalid for lane '"
             + lane.name + "': " + literalValidation.error;
@@ -512,11 +431,12 @@ std::optional<bool> expectedValueEquals(
 void validateRelation(
     const Project& project,
     const Scenario& scenario,
+    const IdIndex<Lane>& lanes,
+    const IdIndex<Event>& events,
     const Relation& relation,
     std::vector<ValidationIssue>& issues)
 {
-    bool multipleSource = false;
-    const auto* source = uniqueEvent(scenario, relation.sourceEventId, multipleSource);
+    const auto [source, multipleSource] = events.find(relation.sourceEventId);
     if (!source) {
         issues.push_back({
             ValidationCode::MissingSourceEvent,
@@ -578,9 +498,9 @@ void validateRelation(
 
     const Event* target = nullptr;
     if (!relation.targetEventId.empty()) {
-        bool multipleTarget = false;
-        target = uniqueEvent(scenario, relation.targetEventId, multipleTarget);
-        if (multipleTarget) {
+        const auto match = events.find(relation.targetEventId);
+        target = match.first;
+        if (match.ambiguous) {
             issues.push_back({
                 ValidationCode::MultiplePossibleTargets,
                 Severity::Error,
@@ -643,8 +563,8 @@ void validateRelation(
         });
     }
 
-    const auto sourceClock = effectiveClockDomain(scenario, *source);
-    const auto targetClock = effectiveClockDomain(scenario, *target);
+    const auto sourceClock = effectiveClockDomain(lanes, *source);
+    const auto targetClock = effectiveClockDomain(lanes, *target);
     const auto expectedClock = relation.clockDomainId;
     const auto clockMismatch = (!expectedClock.empty()
                                    && ((!sourceClock.empty() && sourceClock != expectedClock)
@@ -683,8 +603,8 @@ void validateRelation(
     issues.push_back({
         ValidationCode::RelationSatisfied,
         Severity::Information,
-        "Relation satisfied: " + eventName(scenario, *source)
-            + " -> " + eventName(scenario, *target)
+        "Relation satisfied: " + eventName(lanes, *source)
+            + " -> " + eventName(lanes, *target)
             + " in " + std::to_string(delay) + " ticks",
         target->laneId,
         target->tick,
@@ -710,12 +630,14 @@ std::vector<ValidationIssue> validateScenario(
     const Scenario& scenario)
 {
     std::vector<ValidationIssue> issues;
+    const IdIndex<Lane> lanes(scenario.lanes);
+    const IdIndex<Event> events(scenario.events);
 
     for (const auto& lane : scenario.lanes) {
         appendLaneClockIssue(
             project, lane, issues);
         appendLaneGroupIssue(
-            scenario, lane, issues);
+            lanes, lane, issues);
         appendUndefinedRegions(scenario, lane, issues);
         for (const auto& segment : lane.segments) {
             const auto validation = validateLaneValue(lane, segment.value);
@@ -745,7 +667,7 @@ std::vector<ValidationIssue> validateScenario(
                 {},
             });
         }
-        if (!event.laneId.empty() && !findLane(scenario, event.laneId)) {
+        if (!event.laneId.empty() && !lanes.find(event.laneId).first) {
             issues.push_back({
                 ValidationCode::MissingLane,
                 Severity::Error,
@@ -758,12 +680,12 @@ std::vector<ValidationIssue> validateScenario(
         }
     }
     appendEventClockIssues(project, scenario, issues);
-    appendEventCycleIssues(project, scenario, issues);
-    appendWaveformEventIssues(scenario, issues);
+    appendEventCycleIssues(project, scenario, lanes, issues);
+    appendWaveformEventIssues(scenario, lanes, events, issues);
 
     for (const auto& relation : scenario.relations) {
         appendRelationClockIssue(
-            project, scenario, relation, issues);
+            project, events, relation, issues);
         if (relation.minimumDelay < 0 || relation.maximumDelay < relation.minimumDelay) {
             issues.push_back({
                 ValidationCode::RelationViolated,
@@ -776,7 +698,7 @@ std::vector<ValidationIssue> validateScenario(
             });
             continue;
         }
-        validateRelation(project, scenario, relation, issues);
+        validateRelation(project, scenario, lanes, events, relation, issues);
     }
 
     std::stable_sort(

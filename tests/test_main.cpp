@@ -4705,6 +4705,38 @@ $enddefinitions $end
         "inexact timestamp diagnostic is missing");
 }
 
+void testTraceIdAndMappingCollisions()
+{
+    std::istringstream input("time,x,x#3,x,x,x#2\n0,0,0,1,0,1\n");
+    const auto parsed = wave::parseCsv(input, {});
+    expect(parsed.ok(), parsed.errorSummary());
+    std::vector<std::string> ids;
+    for (const auto& signal : parsed.index->traceSignals) ids.push_back(signal.id);
+    expectEqual(ids, std::vector<std::string>{"x", "x#3", "x#2", "x#4", "x#2#2"},
+                "literal and generated trace ID suffixes collided");
+
+    wave::TraceIndex trace;
+    const auto signal = [&](std::string reference, std::string fullName) {
+        auto& added = trace.traceSignals.emplace_back();
+        added.reference = std::move(reference);
+        added.id = added.fullName = std::move(fullName);
+    };
+    signal("direct", "top.alias");
+    signal("alias", "top.direct");
+    signal("req", "top.left.req");
+    signal("req", "top.right.req");
+    signal("other", "topleft.req");
+    wave::Scenario scenario;
+    for (const auto name : {"DIRECT", "left.req", "req", "ft.req"}) {
+        auto& lane = scenario.lanes.emplace_back();
+        lane.id = lane.name = name;
+    }
+    const auto mapping = wave::suggestSignalMapping(scenario, trace);
+    expectEqual(mapping, std::map<std::string, std::string>{
+        {"DIRECT", "top.alias"}, {"left.req", "top.left.req"}},
+        "mapping changed reference precedence, hierarchy boundaries or ambiguous-name handling");
+}
+
 void testTraceHierarchy()
 {
     std::istringstream input(R"VCD(
@@ -5441,6 +5473,21 @@ void testCompareDiagnosticsRelationsAndReports()
         reference,
         relationOnly);
     expect(relationPass.matches(), "relation-only compare rejected a valid actual delay");
+
+    auto tieProject = project;
+    auto tieTrace = trace;
+    auto& tieScenario = tieProject.scenarios.front();
+    auto& tieRelation = tieScenario.relations.front();
+    const auto* source = wave::findEvent(tieScenario, tieRelation.sourceEventId);
+    expect(source != nullptr, "missing source in relation tie fixture");
+    auto* sourceSignal = tieTrace.findSignal(reference.signalMapping.at(source->laneId));
+    expect(sourceSignal != nullptr, "missing mapped relation source");
+    sourceSignal->transitions = {{source->tick - 10, source->value}, {source->tick, "0"},
+                                 {source->tick + 10, source->value}};
+    tieRelation.minimumDelay = tieRelation.maximumDelay = 0;
+    const auto tie = wave::compareScenario(tieProject, tieScenario, tieTrace, reference, relationOnly);
+    expect(!tie.differences.empty() && tie.differences.front().start == source->tick - 10,
+           "equidistant matching transitions must select the earlier tick");
 
     project.scenarios.front().relations.front().maximumDelay = 30'000;
     const auto relationFail = wave::compareScenario(
@@ -20385,6 +20432,7 @@ int main(int argc, char* argv[])
         {"schema migration", testSchemaMigration},
         {"project directory move", testProjectDirectoryMove},
         {"VCD import and indexed lookup", testVcdImportAndIndex},
+        {"trace ID collisions and mapping precedence", testTraceIdAndMappingCollisions},
         {"VCD internal signal hierarchy", testTraceHierarchy},
         {"CSV import and cancellation", testCsvImportAndCancellation},
         {"FST metadata and on-demand signals", testFstMetadataAndOnDemandSignals},

@@ -216,21 +216,22 @@ std::string joinScope(const std::vector<std::string>& scopes)
     return joined;
 }
 
-std::string uniqueSignalId(
-    const std::string& proposed,
-    const std::vector<TraceSignal>& traceSignals)
-{
-    const auto exists = [&traceSignals](const std::string& id) {
-        return std::any_of(traceSignals.begin(), traceSignals.end(), [&id](const TraceSignal& signal) {
-            return signal.id == id;
-        });
-    };
-    if (!exists(proposed)) return proposed;
-    for (std::size_t suffix = 2; ; ++suffix) {
-        auto candidate = proposed + "#" + std::to_string(suffix);
-        if (!exists(candidate)) return candidate;
+class SignalIds {
+public:
+    std::string assign(const std::string& proposed)
+    {
+        const auto [entry, inserted] = nextSuffix_.try_emplace(proposed, 2);
+        if (inserted) return proposed;
+        auto& suffix = entry->second;
+        for (;;) {
+            auto candidate = proposed + "#" + std::to_string(suffix++);
+            if (nextSuffix_.try_emplace(candidate, 2).second) return candidate;
+        }
     }
-}
+
+private:
+    std::unordered_map<std::string, std::size_t> nextSuffix_;
+};
 
 struct VcdScale {
     std::uint64_t femtosecondsPerUnit{0};
@@ -624,6 +625,7 @@ TraceParseResult parseVcd(std::istream& input, const TraceParseOptions& options)
     index.identity = options.identity;
     index.format = TraceFormat::Vcd;
     index.projectTimeBase = options.projectTimeBase;
+    SignalIds signalIds;
     std::vector<std::string> scopes;
     std::unordered_map<std::string, std::vector<std::size_t>> signalsByCode;
     VcdScale scale;
@@ -723,7 +725,7 @@ TraceParseResult parseVcd(std::istream& input, const TraceParseOptions& options)
                 signal.fullName = signal.scope.empty()
                     ? signal.reference
                     : signal.scope + "." + signal.reference;
-                signal.id = uniqueSignalId(signal.fullName, index.traceSignals);
+                signal.id = signalIds.assign(signal.fullName);
                 signal.width = static_cast<std::uint32_t>(parsedWidth);
                 const auto signalIndex = index.traceSignals.size();
                 index.traceSignals.push_back(std::move(signal));
@@ -863,13 +865,15 @@ TraceParseResult parseCsv(std::istream& input, const TraceParseOptions& options)
     index.identity = options.identity;
     index.format = TraceFormat::Csv;
     index.projectTimeBase = options.projectTimeBase;
+    SignalIds signalIds;
+    index.traceSignals.reserve(header.size() - 1);
     for (std::size_t column = 1; column < header.size(); ++column) {
         if (header[column].empty()) {
             addDiagnostic(result, TraceDiagnosticSeverity::Error, lineNumber, "CSV signal name is empty.");
             return result;
         }
         TraceSignal signal;
-        signal.id = uniqueSignalId(header[column], index.traceSignals);
+        signal.id = signalIds.assign(header[column]);
         signal.reference = header[column];
         signal.fullName = header[column];
         index.traceSignals.push_back(std::move(signal));
@@ -991,30 +995,54 @@ std::map<std::string, std::string> suggestSignalMapping(
     const Scenario& scenario,
     const TraceIndex& trace)
 {
-    std::map<std::string, std::string> mapping;
+    struct Match {
+        const TraceSignal* first = nullptr;
+        bool ambiguous = false;
+
+        void add(const TraceSignal& signal)
+        {
+            if (first) ambiguous = true;
+            else first = &signal;
+        }
+        const TraceSignal* unique() const { return ambiguous ? nullptr : first; }
+    };
+    struct Candidates {
+        Match reference;
+        Match fullName;
+    };
+    std::map<std::string, Candidates, std::less<>> names;
+    std::vector<std::pair<const Lane*, Candidates*>> requested;
     for (const auto& lane : scenario.lanes) {
         if (lane.kind == LaneKind::Group) continue;
         const auto explicitName = explicitTraceName(lane);
-        const auto laneName = mappingName(
-            explicitName.empty() ? lane.name : explicitName);
-        std::vector<const TraceSignal*> candidates;
+        auto& candidates = names[mappingName(explicitName.empty() ? lane.name : explicitName)];
+        requested.emplace_back(&lane, &candidates);
+    }
+    if (requested.empty()) return {};
+    for (const auto& signal : trace.traceSignals) {
+        const auto it = names.find(mappingName(signal.reference));
+        if (it != names.end()) it->second.reference.add(signal);
+    }
+    if (std::any_of(names.begin(), names.end(), [](const auto& item) {
+            return !item.second.reference.unique();
+        })) {
         for (const auto& signal : trace.traceSignals) {
-            if (mappingName(signal.reference) == laneName) candidates.push_back(&signal);
-        }
-        if (candidates.size() == 1) {
-            mapping.emplace(lane.id, candidates.front()->id);
-            continue;
-        }
-        candidates.clear();
-        for (const auto& signal : trace.traceSignals) {
-            const auto full = mappingName(signal.fullName);
-            if (full == laneName
-                || (full.size() > laneName.size()
-                    && full.ends_with("." + laneName))) {
-                candidates.push_back(&signal);
+            const auto fullName = mappingName(signal.fullName);
+            std::string_view suffix(fullName);
+            for (;;) {
+                const auto it = names.find(suffix);
+                if (it != names.end()) it->second.fullName.add(signal);
+                const auto dot = suffix.find('.');
+                if (dot == std::string_view::npos) break;
+                suffix.remove_prefix(dot + 1);
             }
         }
-        if (candidates.size() == 1) mapping.emplace(lane.id, candidates.front()->id);
+    }
+    std::map<std::string, std::string> mapping;
+    for (const auto& [lane, candidates] : requested) {
+        const auto* match = candidates->reference.unique();
+        if (!match) match = candidates->fullName.unique();
+        if (match) mapping.emplace(lane->id, match->id);
     }
     return mapping;
 }

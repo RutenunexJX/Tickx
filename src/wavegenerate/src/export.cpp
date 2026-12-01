@@ -18,8 +18,8 @@
 #include <cctype>
 #include <cmath>
 #include <limits>
-#include <map>
 #include <set>
+#include <unordered_map>
 
 namespace wave {
 namespace {
@@ -227,7 +227,18 @@ public:
         }
 
         painter.setFont(baseFont);
-        std::map<std::string, QPoint> eventPoints;
+        std::unordered_map<std::string_view, std::vector<const Event*>> eventsByLane;
+        if (!scenario_.events.empty()) {
+            eventsByLane.reserve(lanes_.size());
+            for (const auto* lane : lanes_) eventsByLane.try_emplace(lane->id);
+            for (const auto& event : scenario_.events) {
+                if (event.tick < range_.start || event.tick > range_.end) continue;
+                const auto row = eventsByLane.find(event.laneId);
+                if (row != eventsByLane.end()) row->second.push_back(&event);
+            }
+        }
+        const bool drawRelations = options_.includeRelations && !scenario_.relations.empty();
+        std::unordered_map<std::string_view, QPoint> eventPoints;
         for (std::size_t laneIndex = 0; laneIndex < lanes_.size(); ++laneIndex) {
             const auto& lane = *lanes_[laneIndex];
             const auto top = plotRect.top() + static_cast<int>(laneIndex) * options_.laneHeight;
@@ -251,15 +262,12 @@ public:
             painter.setPen(theme.gridMinor);
             painter.drawLine(rowRect.left(), rowRect.bottom(), rowRect.right(), rowRect.bottom());
 
-            for (const auto& event : scenario_.events) {
-                if (event.laneId != lane.id
-                    || event.tick < range_.start
-                    || event.tick > range_.end) {
-                    continue;
-                }
-                const QPoint point(xAt(event.tick), top + options_.laneHeight / 2);
-                eventPoints.emplace(event.id, point);
-                const QColor color = event.action == EventAction::Expect
+            const auto row = eventsByLane.find(lane.id);
+            if (row == eventsByLane.end()) continue;
+            for (const auto* event : row->second) {
+                const QPoint point(xAt(event->tick), top + options_.laneHeight / 2);
+                if (drawRelations) eventPoints.emplace(event->id, point);
+                const QColor color = event->action == EventAction::Expect
                     ? theme.warning
                     : theme.accent;
                 painter.setBrush(color);

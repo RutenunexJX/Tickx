@@ -605,23 +605,32 @@ ValueValidation validateLaneValue(const Lane& lane, const std::string_view value
     return {false, {}, "unsupported lane kind"};
 }
 
+ValueValidation validateSampleValue(const Lane& lane, const std::string_view value)
+{
+    return lane.kind == LaneKind::Clock ? validateBit(value) : validateLaneValue(lane, value);
+}
+
 std::optional<std::string> laneValueBits(
     const Lane& lane,
     const std::string_view rawValue,
     const LaneValueEncoding encoding)
 {
     if (lane.kind == LaneKind::Bus && busTextLabel(rawValue)) return std::nullopt;
+    const auto width = lane.kind == LaneKind::Bit || lane.kind == LaneKind::Clock
+        ? std::uint32_t{1}
+        : lane.width;
+    if (width == 1 && (rawValue == "0" || rawValue == "1")
+        && (encoding == LaneValueEncoding::BinaryTrace || lane.enumMap.empty())) {
+        return std::string(rawValue);
+    }
     std::string value;
-    if (encoding == LaneValueEncoding::ProjectLiteral) {
+    if (encoding == LaneValueEncoding::ProjectLiteral && !lane.enumMap.empty()) {
         const auto enumeration = lane.enumMap.find(std::string(rawValue));
         if (enumeration != lane.enumMap.end()) value = enumeration->second;
     }
     if (value.empty()) value = removeSeparators(rawValue);
     if (value.empty()) return std::nullopt;
     auto normalized = upperCopy(value);
-    const auto width = lane.kind == LaneKind::Bit || lane.kind == LaneKind::Clock
-        ? std::uint32_t{1}
-        : lane.width;
     if (normalized.starts_with("0B")) {
         return digitsToBits(normalized.substr(2), 2, width, lane.isSigned);
     }
@@ -719,37 +728,44 @@ void normalizeSegments(
         if (segment.start < 0 || segment.end <= segment.start) {
             throw std::invalid_argument("segment interval is invalid");
         }
-        const auto validation = validateLaneValue(lane, segment.value);
+        auto validation = validateLaneValue(lane, segment.value);
         if (!validation.valid) {
             if (!allowInvalidValues) {
                 throw std::invalid_argument(validation.error);
             }
-        } else {
-            segment.value = validation.normalizedValue;
+        } else if (segment.value != validation.normalizedValue) {
+            segment.value = std::move(validation.normalizedValue);
         }
     }
 
-    std::sort(lane.segments.begin(), lane.segments.end(), [](const Segment& left, const Segment& right) {
+    const auto byInterval = [](const Segment& left, const Segment& right) {
         return left.start < right.start
             || (left.start == right.start && left.end < right.end);
-    });
-
-    std::vector<Segment> normalized;
-    normalized.reserve(lane.segments.size());
-    for (auto segment : lane.segments) {
-        if (!normalized.empty() && segment.start < normalized.back().end) {
-            throw std::invalid_argument("segments overlap");
-        }
-        if (!normalized.empty()
-            && segment.start == normalized.back().end
-            && segment.value == normalized.back().value
-            && segment.extensions == normalized.back().extensions) {
-            normalized.back().end = segment.end;
-            continue;
-        }
-        normalized.push_back(std::move(segment));
+    };
+    auto& segments = lane.segments;
+    if (!std::is_sorted(segments.begin(), segments.end(), byInterval)) {
+        std::sort(segments.begin(), segments.end(), byInterval);
     }
-    lane.segments = std::move(normalized);
+    // Reject overlaps before moving or merging any of the caller's segments.
+    if (std::adjacent_find(segments.begin(), segments.end(), [](const Segment& left, const Segment& right) {
+            return right.start < left.end;
+        }) != segments.end()) {
+        throw std::invalid_argument("segments overlap");
+    }
+    std::size_t retained = 0;
+    for (auto& segment : segments) {
+        if (retained > 0) {
+            auto& previous = segments[retained - 1];
+            if (previous.end == segment.start && previous.value == segment.value
+                && previous.extensions == segment.extensions) {
+                previous.end = segment.end;
+                continue;
+            }
+        }
+        if (&segments[retained] != &segment) segments[retained] = std::move(segment);
+        ++retained;
+    }
+    segments.resize(retained);
 }
 
 void setSegmentRange(
@@ -790,7 +806,10 @@ void setSegmentRange(
         }
     }
 
-    result.push_back({
+    const auto insertion = std::find_if(result.begin(), result.end(), [start](const Segment& segment) {
+        return segment.start >= start;
+    });
+    result.insert(insertion, Segment{
         stableId.empty() ? makeStableId("segment") : std::move(stableId),
         start,
         end,
