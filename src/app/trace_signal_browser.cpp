@@ -34,7 +34,8 @@ QTreeWidgetItem* appendSignal(
     QTreeWidgetItem* parent,
     QTreeWidget* tree,
     const TraceHierarchySignal& signal,
-    const std::set<std::string>& visibleSignalIds)
+    const std::set<std::string>& visibleSignalIds,
+    QHash<QString, QTreeWidgetItem*>& signalItems)
 {
     auto* item = parent
         ? new QTreeWidgetItem(parent)
@@ -43,7 +44,9 @@ QTreeWidgetItem* appendSignal(
     item->setText(1, widthText(signal.width));
     item->setToolTip(0, QString::fromStdString(signal.fullName));
     item->setData(0, ItemKindRole, SignalItem);
-    item->setData(0, SignalIdRole, QString::fromStdString(signal.id));
+    const auto id = QString::fromStdString(signal.id);
+    item->setData(0, SignalIdRole, id);
+    signalItems.insert(id, item);
     item->setData(0, FullNameRole, QString::fromStdString(signal.fullName));
     item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
     item->setCheckState(
@@ -75,7 +78,8 @@ QTreeWidgetItem* appendScope(
     QTreeWidgetItem* parent,
     QTreeWidget* tree,
     const TraceHierarchyScope& scope,
-    const std::set<std::string>& visibleSignalIds)
+    const std::set<std::string>& visibleSignalIds,
+    QHash<QString, QTreeWidgetItem*>& signalItems)
 {
     auto* item = parent
         ? new QTreeWidgetItem(parent)
@@ -86,10 +90,10 @@ QTreeWidgetItem* appendScope(
     item->setData(0, FullNameRole, QString::fromStdString(scope.fullName));
     item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
     for (const auto& child : scope.scopes) {
-        appendScope(item, tree, child, visibleSignalIds);
+        appendScope(item, tree, child, visibleSignalIds, signalItems);
     }
     for (const auto& signal : scope.leaves) {
-        appendSignal(item, tree, signal, visibleSignalIds);
+        appendSignal(item, tree, signal, visibleSignalIds, signalItems);
     }
     refreshScopeState(item);
     return item;
@@ -235,16 +239,9 @@ std::set<std::string> TraceSignalBrowser::visibleSignalIds() const
 
 void TraceSignalBrowser::revealSignal(const QString& signalId)
 {
-    if (signalId.isEmpty()) return;
-    for (QTreeWidgetItemIterator iterator(tree_); *iterator; ++iterator) {
-        auto* item = *iterator;
-        if (item->data(0, ItemKindRole).toInt() != SignalItem
-            || item->data(0, SignalIdRole).toString() != signalId) {
-            continue;
-        }
+    if (auto* item = signalItems_.value(signalId)) {
         tree_->setCurrentItem(item);
         tree_->scrollToItem(item, QAbstractItemView::PositionAtCenter);
-        return;
     }
 }
 
@@ -252,15 +249,17 @@ void TraceSignalBrowser::rebuild()
 {
     updating_ = true;
     const QSignalBlocker blocker(tree_);
+    signalItems_.clear();
     tree_->clear();
     if (trace_) {
+        signalItems_.reserve(static_cast<qsizetype>(trace_->traceSignals.size()));
         const auto hierarchy = buildTraceHierarchy(*trace_);
         for (const auto& scope : hierarchy.scopes) {
             expandSingleScopeChain(appendScope(
-                nullptr, tree_, scope, visibleSignalIds_));
+                nullptr, tree_, scope, visibleSignalIds_, signalItems_));
         }
         for (const auto& signal : hierarchy.unscopedSignals) {
-            appendSignal(nullptr, tree_, signal, visibleSignalIds_);
+            appendSignal(nullptr, tree_, signal, visibleSignalIds_, signalItems_);
         }
     }
     updating_ = false;

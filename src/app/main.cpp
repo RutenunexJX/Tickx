@@ -42,6 +42,7 @@
 #include <QIcon>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QCryptographicHash>
 #include <QJsonObject>
 #include <QKeyEvent>
 #include <QKeySequence>
@@ -1318,7 +1319,11 @@ int main(int argc, char* argv[])
                            durationEdit, "editingFinished", Qt::DirectConnection)
                     && window.project().scenarios.front().duration == duration;
             };
-            const auto waitForAutosaves = [autosaveTimer, autosaveWatcher, snapshotPath](
+            QFile baseFile(autosaveSmokePath);
+            if (!baseFile.open(QIODevice::ReadOnly)) { fail(baseFile.errorString()); return; }
+            const auto baseHash = QCryptographicHash::hash(baseFile.readAll(), QCryptographicHash::Sha256).toHex();
+            baseFile.close();
+            const auto waitForAutosaves = [autosaveTimer, autosaveWatcher, snapshotPath, baseHash](
                                              const std::vector<wave::Project>& expected) {
                 QEventLoop wait;
                 std::size_t completed = 0;
@@ -1327,10 +1332,18 @@ int main(int argc, char* argv[])
                     autosaveWatcher,
                     &QFutureWatcherBase::finished,
                     &wait,
-                    [&wait, &completed, &snapshotsMatch, &expected, snapshotPath] {
-                        const auto snapshot = wave::loadProjectFile(snapshotPath);
+                    [&wait, &completed, &snapshotsMatch, &expected, snapshotPath, baseHash] {
+                        auto snapshot = wave::loadProjectFile(snapshotPath);
+                        QJsonObject record;
+                        if (snapshot.ok()) {
+                            auto field = snapshot.project->extensions.extract("_tickxDeskGridRecoveryV2");
+                            if (!field.empty()) record = QJsonDocument::fromJson(QByteArray::fromStdString(field.mapped())).object();
+                            if (record.value("original").isString()) snapshot.project->extensions["_tickxDeskGridRecoveryV2"] = record.value("original").toString().toStdString();
+                        }
                         snapshotsMatch = completed < expected.size()
                             && snapshot.ok()
+                            && record.value("node") == QStringLiteral("")
+                            && record.value("base").toString().toLatin1() == baseHash
                             && *snapshot.project == expected.at(completed);
                         ++completed;
                         if (!snapshotsMatch || completed == expected.size()) wait.quit();

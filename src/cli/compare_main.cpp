@@ -271,7 +271,7 @@ int main(int argc, char* argv[])
                 std::string mergeError;
                 if (!loaded.ok()
                     || !wave::mergeLoadedTraceSignals(
-                        *parsed.index, loaded, &mergeError)) {
+                        *parsed.index, std::move(loaded), &mergeError)) {
                     parsed.diagnostics.insert(
                         parsed.diagnostics.end(),
                         loaded.diagnostics.begin(),

@@ -8,30 +8,36 @@ file(REMOVE_RECURSE "${OUTPUT}")
 file(MAKE_DIRECTORY "${OUTPUT}")
 set(session_root "${OUTPUT}/session-input")
 file(COPY "${FIXTURE_ROOT}/" DESTINATION "${session_root}")
-execute_process(
-    COMMAND "${CMAKE_COMMAND}" -E env
-            "WAVE_SIMULATOR_FIXTURE=${SIMULATOR_FIXTURE}"
-            "WAVE_VERILATOR_FIXTURE_COUNT_FILE=${OUTPUT}/build-count.txt"
-            "${WAVE_SIM_RUNNER}" run-module
-            "--manifest=${session_root}/manifest.json"
-            "--stimulus=${session_root}/stimulus.json"
-            "--workspace=${session_root}"
-            "--artifacts=${OUTPUT}"
-            "--build-cache=${OUTPUT}/build-cache"
-            "--scenario-directory=${OUTPUT}/scenarios/fixed-counter"
-            "--result-project=${OUTPUT}/result.wave.json"
-            "--verilator=${VERILATOR_FIXTURE}"
-            "--cxx=${CXX_FIXTURE}"
-            --probe-timeout-ms=1000
-            --build-timeout-ms=2000
-            --run-timeout-ms=2000
-    RESULT_VARIABLE result
-    OUTPUT_VARIABLE report
-    ERROR_VARIABLE error
-)
-if(NOT result EQUAL 0)
-    message(FATAL_ERROR "fixed fixture runner failed (${result}): ${error}\n${report}")
-endif()
+function(run_fixture name include_dir)
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" -E env
+                "CPATH=${include_dir}"
+                "WAVE_SIMULATOR_FIXTURE=${SIMULATOR_FIXTURE}"
+                "WAVE_VERILATOR_FIXTURE_COUNT_FILE=${OUTPUT}/build-count.txt"
+                "${WAVE_SIM_RUNNER}" run-module
+                "--manifest=${session_root}/manifest.json"
+                "--stimulus=${session_root}/stimulus.json"
+                "--workspace=${session_root}"
+                "--artifacts=${OUTPUT}"
+                "--build-cache=${OUTPUT}/build-cache"
+                "--scenario-directory=${OUTPUT}/scenarios/fixed-counter"
+                "--result-project=${OUTPUT}/result.wave.json"
+                "--verilator=${VERILATOR_FIXTURE}"
+                "--cxx=${CXX_FIXTURE}"
+                --probe-timeout-ms=1000
+                --build-timeout-ms=2000
+                --run-timeout-ms=2000
+        RESULT_VARIABLE result
+        OUTPUT_VARIABLE output_json
+        ERROR_VARIABLE error
+    )
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "fixed fixture runner failed (${result}): ${error}\n${output_json}")
+    endif()
+    set(${name} "${output_json}" PARENT_SCOPE)
+endfunction()
+file(MAKE_DIRECTORY "${OUTPUT}/include-a" "${OUTPUT}/include-b")
+run_fixture(report "${OUTPUT}/include-a")
 string(JSON schema GET "${report}" schema)
 string(JSON status GET "${report}" status)
 string(JSON signal_count GET "${report}" trace signalCount)
@@ -51,31 +57,7 @@ if(NOT schema STREQUAL "wave-workbench.simulation-run/v1"
     message(FATAL_ERROR "fixed fixture report or artifacts are incomplete: ${report}")
 endif()
 
-execute_process(
-    COMMAND "${CMAKE_COMMAND}" -E env
-            "WAVE_SIMULATOR_FIXTURE=${SIMULATOR_FIXTURE}"
-            "WAVE_VERILATOR_FIXTURE_COUNT_FILE=${OUTPUT}/build-count.txt"
-            "${WAVE_SIM_RUNNER}" run-module
-            "--manifest=${session_root}/manifest.json"
-            "--stimulus=${session_root}/stimulus.json"
-            "--workspace=${session_root}"
-            "--artifacts=${OUTPUT}"
-            "--build-cache=${OUTPUT}/build-cache"
-            "--scenario-directory=${OUTPUT}/scenarios/fixed-counter"
-            "--result-project=${OUTPUT}/result.wave.json"
-            "--verilator=${VERILATOR_FIXTURE}"
-            "--cxx=${CXX_FIXTURE}"
-            --probe-timeout-ms=1000
-            --build-timeout-ms=2000
-            --run-timeout-ms=2000
-    RESULT_VARIABLE rerun_result
-    OUTPUT_VARIABLE rerun_report
-    ERROR_VARIABLE rerun_error
-)
-if(NOT rerun_result EQUAL 0)
-    message(FATAL_ERROR
-        "stimulus-only fixed fixture rerun failed (${rerun_result}): ${rerun_error}\n${rerun_report}")
-endif()
+run_fixture(rerun_report "${OUTPUT}/include-a")
 string(JSON rerun_status GET "${rerun_report}" status)
 string(JSON rerun_cache_hit GET "${rerun_report}" buildCache hit)
 string(JSON rerun_fingerprint GET "${rerun_report}" buildCache fingerprint)
@@ -98,3 +80,17 @@ string(JSON imported_trace_path GET "${result_document}" importedTraces 0 path)
 if(NOT imported_trace_count EQUAL 1 OR imported_trace_path STREQUAL "")
     message(FATAL_ERROR "result project did not retain its imported trace: ${result_document}")
 endif()
+
+run_fixture(changed_report "${OUTPUT}/include-b")
+string(JSON changed_hit GET "${changed_report}" buildCache hit)
+string(JSON changed_key GET "${changed_report}" buildCache fingerprint)
+run_fixture(repeated_report "${OUTPUT}/include-b")
+string(JSON repeated_hit GET "${repeated_report}" buildCache hit)
+string(JSON repeated_key GET "${repeated_report}" buildCache fingerprint)
+file(STRINGS "${OUTPUT}/build-count.txt" builds)
+list(LENGTH builds count)
+if(changed_hit OR changed_key STREQUAL first_fingerprint OR NOT repeated_hit
+   OR NOT changed_key STREQUAL repeated_key OR NOT count EQUAL 2)
+    message(FATAL_ERROR "Changing just CPATH must build once, then reuse the new model")
+endif()
+message(STATUS "CPATH A/A/B/B: miss, hit, miss, hit; ${count} builds; ${first_fingerprint} -> ${changed_key}")

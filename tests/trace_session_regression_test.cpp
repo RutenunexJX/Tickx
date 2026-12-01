@@ -310,6 +310,68 @@ private slots:
             ? "../original/new.vcd" : "../original/old.vcd"));
     }
 
+    void loadedSignalsPreservePannedWindowAfterResize()
+    {
+        auto project = fixture();
+        wave::TraceIndex trace;
+        trace.endTick = 100;
+        trace.traceSignals.emplace_back().id = "data";
+        wave::TraceCanvas canvas;
+        canvas.resize(1200, 260);
+        canvas.show();
+        QCoreApplication::processEvents();
+        canvas.setTrace(&project, &project.scenarios.front(), &trace, nullptr);
+        canvas.fitTrace();
+        canvas.resize(720, 260);
+        QCoreApplication::processEvents();
+        auto* scroll = canvas.horizontalScrollBar();
+        QVERIFY(scroll->maximum() > 0);
+        scroll->setValue(scroll->maximum() / 2);
+        const auto left = probe(canvas, 230);
+        const auto right = probe(canvas, canvas.viewport()->width() - 1);
+        QVERIFY(left > trace.startTick);
+        canvas.refreshLoadedSignals();
+        QCOMPARE(probe(canvas, 230), left);
+        QCOMPARE(probe(canvas, canvas.viewport()->width() - 1), right);
+        scroll->setValue(0);
+        const auto endAtStart = probe(canvas, canvas.viewport()->width() - 1);
+        canvas.refreshLoadedSignals();
+        QCOMPARE(probe(canvas, canvas.viewport()->width() - 1), endAtStart);
+    }
+
+    void deepZoomDifferenceVisibility()
+    {
+        auto project = fixture();
+        project.timeBase = {1};
+        wave::TraceIndex trace;
+        trace.endTick = 1'000'000'000'000LL;
+        trace.traceSignals.push_back({});
+        trace.traceSignals.front().id = "data";
+        wave::TraceCanvas canvas;
+        canvas.resize(1100, 300);
+        canvas.show();
+        QCoreApplication::processEvents();
+        canvas.setTrace(&project, &project.scenarios.front(), &trace, nullptr);
+        const auto right = [&] { return probe(canvas, canvas.viewport()->width() - 1); };
+        const auto left = [&] { return probe(canvas, 230); };
+        for (int i = 0; i < 100 && right() - left() > 12'000; ++i) canvas.zoomIn();
+        QVERIFY(right() - left() >= 8'000 && right() - left() <= 12'000);
+        constexpr wave::Tick first = 500'000'223'456LL;
+        constexpr wave::Tick second = first + 24'000;
+        canvas.setDifferenceRanges({{first, first + 1}, {second, second + 1}});
+        for (const auto target : {first, second}) {
+            canvas.revealTick(target);
+            const auto start = left(), end = right();
+            qInfo() << "Difference" << target << "visible ticks" << start << end;
+            QVERIFY(start <= target && target <= end);
+            QVERIFY(std::abs(target - (start + (end - start) / 2)) < 20);
+        }
+        canvas.horizontalScrollBar()->setValue(canvas.horizontalScrollBar()->maximum());
+        QVERIFY(right() >= trace.endTick - 20);
+        canvas.fitTrace();
+        QCOMPARE(left(), 0);
+    }
+
     void offsetPreservesViewport()
     {
         std::istringstream input(vcd.toStdString());

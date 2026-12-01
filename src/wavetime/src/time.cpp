@@ -239,9 +239,7 @@ bool TimeBase::isValid() const noexcept
 
 bool ClockDomain::isValid() const noexcept
 {
-    return !id.empty() && period > 0 && dutyCycle.isValid()
-        && dutyCycle.numerator > 0
-        && dutyCycle.numerator < dutyCycle.denominator;
+    return !id.empty() && clockHighTicks(period, dutyCycle).has_value();
 }
 
 std::optional<Tick> toTicks(
@@ -369,7 +367,9 @@ std::optional<Tick> clockHighTicks(const Tick period, const Rational& dutyCycle)
     const auto numerator = static_cast<std::uint64_t>(dutyCycle.numerator);
     const auto denominator = static_cast<std::uint64_t>(dutyCycle.denominator);
     if (ticks <= std::numeric_limits<std::uint64_t>::max() / numerator) {
-        return static_cast<Tick>(ticks * numerator / denominator);
+        const auto high = static_cast<Tick>(ticks * numerator / denominator);
+        if (high == 0) return std::nullopt;
+        return high;
     }
 
     // Divide each prefix of the product; remainder < denominator <= INT64_MAX.

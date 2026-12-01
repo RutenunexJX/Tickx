@@ -3,11 +3,15 @@
 
 #include <QBuffer>
 #include <QColor>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QFont>
 #include <QFontMetrics>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QLockFile>
 #include <QPainter>
 #include <QPolygonF>
@@ -35,10 +39,21 @@ struct NormalizedRange {
 };
 
 std::optional<NormalizedRange> normalizeRange(
+    const Project& project,
     const Scenario& scenario,
     const ExportOptions& options,
     QString* error)
 {
+    for (const auto& clock : project.clockDomains) {
+        if (!clockHighTicks(clock.period, clock.dutyCycle)
+            && std::any_of(scenario.lanes.begin(), scenario.lanes.end(), [&](const Lane& lane) {
+                return lane.kind == LaneKind::Clock && lane.clockDomainId == clock.id;
+            })) {
+            if (error) *error = QStringLiteral("Clock %1 needs at least one high tick and one low tick.")
+                                    .arg(QString::fromStdString(clock.name));
+            return std::nullopt;
+        }
+    }
     const auto start = options.start.value_or(0);
     const auto end = options.end.value_or(scenario.duration);
     if (start < 0 || end <= start || end > scenario.duration) {
@@ -341,6 +356,26 @@ bool stageImage(QSaveFile& file, const QByteArray& data, QString* error)
     return false;
 }
 
+QByteArray imageOwnerMark(const QByteArray& key, const QByteArray& pngHash)
+{
+    return "<!-- Tickx image pair " + key + ' ' + pngHash + " -->";
+}
+
+bool imagePairAvailable(const QDir& output, const QString& stem, const QByteArray& key)
+{
+    QFile svg(output.filePath(stem + ".svg"));
+    QFile png(output.filePath(stem + ".png"));
+    if (!svg.exists() && !png.exists()) return true;
+    if (!svg.open(QIODevice::ReadOnly)) return false;
+    // The marker follows the XML root and identifies both files in the committed pair.
+    if (!svg.seek(std::max<qint64>(0, svg.size() - 180))) return false;
+    const auto ending = svg.readAll().trimmed();
+    if (!png.exists()) return ending.contains("<!-- Tickx image pair " + key + ' ');
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    return png.open(QIODevice::ReadOnly) && hash.addData(&png)
+        && ending.endsWith(imageOwnerMark(key, hash.result().toHex()));
+}
+
 } // namespace
 
 std::string sanitizeIdentifier(const std::string_view source)
@@ -372,6 +407,13 @@ std::string sanitizeIdentifier(const std::string_view source)
     return result;
 }
 
+QString scenarioImageBaseName(const Scenario& scenario)
+{
+    auto name = sanitizeIdentifier(scenario.name);
+    if (name.empty()) name = sanitizeIdentifier(scenario.id);
+    return name.empty() ? QStringLiteral("scenario") : QString::fromStdString(name);
+}
+
 bool ArtifactBundleResult::ok() const noexcept
 {
     return artifacts.has_value() && error.isEmpty();
@@ -383,7 +425,7 @@ QByteArray renderWaveformSvg(
     const ExportOptions& options,
     QString* error)
 {
-    const auto range = normalizeRange(scenario, options, error);
+    const auto range = normalizeRange(project, scenario, options, error);
     if (!range) return {};
     ImageRenderer renderer(project, scenario, options, *range);
     const QSize size(options.width, std::max(240, renderer.preferredHeight()));
@@ -415,7 +457,7 @@ QByteArray renderWaveformPng(
     const ExportOptions& options,
     QString* error)
 {
-    const auto range = normalizeRange(scenario, options, error);
+    const auto range = normalizeRange(project, scenario, options, error);
     if (!range) return {};
     ImageRenderer renderer(project, scenario, options, *range);
     const QSize logicalSize(options.width, std::max(240, renderer.preferredHeight()));
@@ -459,6 +501,11 @@ ArtifactBundleResult generateArtifactBundle(
     if (!result.error.isEmpty()) return result;
     artifacts.png = renderWaveformPng(project, scenario, options, &result.error);
     if (!result.error.isEmpty()) return result;
+    const QJsonArray identity{QString::fromStdString(project.id), QString::fromStdString(scenario.id)};
+    artifacts.scenarioKey = QCryptographicHash::hash(QJsonDocument(identity).toJson(QJsonDocument::Compact),
+                                                     QCryptographicHash::Sha256).toHex();
+    const auto pngHash = QCryptographicHash::hash(artifacts.png, QCryptographicHash::Sha256).toHex();
+    artifacts.svg += imageOwnerMark(artifacts.scenarioKey, pngHash) + '\n';
     result.artifacts = std::move(artifacts);
     return result;
 }
@@ -479,8 +526,25 @@ bool writeArtifactBundleAtomic(
         if (error) *error = QStringLiteral("Cannot lock the image output for %1").arg(baseName);
         return false;
     }
-    QSaveFile svg(output.filePath(baseName + QStringLiteral(".svg")));
-    QSaveFile png(output.filePath(baseName + QStringLiteral(".png")));
+    QString stem = baseName;
+    if (!artifacts.scenarioKey.isEmpty()) {
+        const auto alternate = baseName + "--" + QString::fromLatin1(artifacts.scenarioKey);
+        if (QFileInfo(output.filePath(stem + ".svg")).isDir() || QFileInfo(output.filePath(stem + ".png")).isDir()) {
+            if (error) *error = QStringLiteral("An image output path is a directory: %1").arg(stem);
+            return false;
+        }
+        if (QFileInfo::exists(output.filePath(alternate + ".svg"))
+            || QFileInfo::exists(output.filePath(alternate + ".png"))
+            || !imagePairAvailable(output, stem, artifacts.scenarioKey)) {
+            if (!imagePairAvailable(output, alternate, artifacts.scenarioKey)) {
+                if (error) *error = QStringLiteral("Existing images have a different origin. Choose another output directory.");
+                return false;
+            }
+            stem = alternate;
+        }
+    }
+    QSaveFile svg(output.filePath(stem + QStringLiteral(".svg")));
+    QSaveFile png(output.filePath(stem + QStringLiteral(".png")));
     if (!stageImage(svg, artifacts.svg, error) || !stageImage(png, artifacts.png, error)) return false;
     // A viewer can lock the PNG on Windows after both images have been staged.
     QFile previous(svg.fileName());

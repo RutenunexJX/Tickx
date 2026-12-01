@@ -4,6 +4,7 @@
 
 #include "wave/trace.h"
 
+#include <QHash>
 #include <QStringList>
 #include <QWidget>
 
@@ -28,6 +29,7 @@ public:
         const std::set<std::string>& visibleSignalIds);
     void setVisibleSignalIds(const std::set<std::string>& signalIds);
     void revealSignal(const QString& signalId);
+    void updateSummary();
     [[nodiscard]] std::set<std::string> visibleSignalIds() const;
 
 signals:
@@ -37,11 +39,11 @@ signals:
 private:
     void rebuild();
     void applyFilter(const QString& query);
-    void updateSummary();
     void handleItemChanged(QTreeWidgetItem* item);
 
     const TraceIndex* trace_{nullptr};
     std::set<std::string> visibleSignalIds_;
+    QHash<QString, QTreeWidgetItem*> signalItems_;
     QLineEdit* searchEdit_{nullptr};
     QTreeWidget* tree_{nullptr};
     QLabel* summaryLabel_{nullptr};

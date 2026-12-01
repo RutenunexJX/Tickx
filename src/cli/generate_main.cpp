@@ -102,14 +102,7 @@ int main(int argc, char* argv[])
     const auto& scenario =
         project.scenarios.at(*scenarioIndex);
 
-    auto baseName =
-        QString::fromStdString(
-            wave::sanitizeIdentifier(scenario.name));
-    if (baseName.isEmpty()) {
-        baseName =
-            QString::fromStdString(
-                wave::sanitizeIdentifier(scenario.id));
-    }
+    const auto baseName = wave::scenarioImageBaseName(scenario);
     if (!imagesOnly) {
         const auto legacyFile = firstLegacyArtifact(QDir(outputDirectory), baseName);
         if (!legacyFile.isEmpty()) {

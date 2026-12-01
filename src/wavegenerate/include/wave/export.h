@@ -10,6 +10,7 @@
 namespace wave {
 
 [[nodiscard]] std::string sanitizeIdentifier(std::string_view source);
+[[nodiscard]] QString scenarioImageBaseName(const Scenario& scenario);
 
 struct ExportOptions {
     std::optional<Tick> start;
@@ -27,6 +28,7 @@ struct ExportOptions {
 struct ArtifactBundle {
     QByteArray svg;
     QByteArray png;
+    QByteArray scenarioKey{};
 };
 
 struct ArtifactBundleResult {

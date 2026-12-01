@@ -59,35 +59,18 @@ bool sha256Identity(const QString& value)
         });
 }
 
-QJsonObject compileEnvironmentEvidence(const QProcessEnvironment& environment)
+QString compileEnvironmentFingerprint(const QProcessEnvironment& environment)
 {
-    static const QStringList keys{
-        QStringLiteral("CC"),
-        QStringLiteral("CXX"),
-        QStringLiteral("CFLAGS"),
-        QStringLiteral("CXXFLAGS"),
-        QStringLiteral("CPPFLAGS"),
-        QStringLiteral("LDFLAGS"),
-        QStringLiteral("MAKE"),
-        QStringLiteral("MAKEFLAGS"),
-        QStringLiteral("PATH"),
-        QStringLiteral("SYSTEMC"),
-        QStringLiteral("SYSTEMC_HOME"),
-        QStringLiteral("SYSTEMC_INCLUDE"),
-        QStringLiteral("SYSTEMC_LIBDIR"),
-        QStringLiteral("VERILATOR_ROOT"),
-        // The deterministic test tool uses this as its produced model identity.
-        QStringLiteral("WAVE_SIMULATOR_FIXTURE"),
-    };
-    QJsonObject result;
-    for (const auto& key : keys) {
-        if (environment.contains(key)) {
-            result.insert(
-                key,
-                simulationSha256(environment.value(key).toUtf8()));
-        }
+    QJsonObject fields;
+    for (const auto& key : environment.keys()) {
+#ifdef Q_OS_WIN
+        fields.insert(key.toUpper(), environment.value(key));
+#else
+        fields.insert(key, environment.value(key));
+#endif
     }
-    return result;
+    // User-selected compilers and wrappers receive this entire environment.
+    return simulationSha256(QJsonDocument(fields).toJson(QJsonDocument::Compact));
 }
 
 QString fingerprintForEvidence(const QJsonObject& evidence)
@@ -126,7 +109,7 @@ SimulationBuildFingerprint computeSimulationBuildFingerprint(
         {QStringLiteral("cxxFamily"),
          QString::fromLatin1(toString(input.cxxFamily).data())},
         {QStringLiteral("cxxArguments"), stringArray(input.cxxArguments)},
-        {QStringLiteral("environment"), compileEnvironmentEvidence(input.environment)},
+        {QStringLiteral("environmentSha256"), compileEnvironmentFingerprint(input.environment)},
     };
     QJsonObject evidence{
         {QStringLiteral("contract"),

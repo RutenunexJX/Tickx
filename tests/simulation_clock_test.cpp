@@ -29,7 +29,8 @@ const ClockCase cases[] = {
     {"third-duty", 10, -3, {1, 3}, "0000000111"},
     {"min-phase", 10, minimum, {1, 2}, "0011111000"},
     {"future-phase", 10, maximum, {1, 2}, "0000000000"},
-    {"rounded-zero-high", 1, -1, {1, 2}, "0000000000"},
+    {"minimum-period", 2, 0, {1, 2}, "1010101010"},
+    {"minimum-third-duty", 3, 0, {1, 3}, "1001001001"},
     {"wide-duty-product", maximum, 0, {maximum - 1, maximum}, "1111111111"},
 };
 wave::ClockDomain clockFor(const ClockCase& item)
@@ -116,6 +117,16 @@ private slots:
         QVERIFY(!wave::clockHighTicks(0, {1, 2}));
         QVERIFY(!wave::clockHighTicks(10, {0, 2}));
         QVERIFY(!wave::clockHighTicks(10, {2, 2}));
+        for (const auto& item : {ClockCase{"one-tick", 1, 0, {1, 2}, ""},
+                                 ClockCase{"sub-tick-high", 2, 0, {1, 3}, ""}}) {
+            const auto clock = clockFor(item);
+            wave::Lane lane;
+            lane.kind = wave::LaneKind::Clock;
+            QVERIFY(!clock.isValid());
+            QVERIFY(!wave::clockHighTicks(clock.period, clock.dutyCycle));
+            QVERIFY(!wave::tickAtCycle(clock, 0, wave::ClockEdge::Falling));
+            QCOMPARE(wave::clockValueAt(clock, lane, 0), 'X');
+        }
     }
     void clockLevels_data()
     {

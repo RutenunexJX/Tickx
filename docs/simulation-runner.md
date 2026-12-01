@@ -113,7 +113,7 @@ Manifest、Stimulus 与源码镜像由宿主负责生成；runner 仍严格校�
 - 原始 Module Manifest，因此端口、parameter、define 和源文件清单变化都会失效；
 - Manifest 中所有 design/header 源码的内容摘要；
 - 稳定 runtime harness 的内容摘要；
-- Verilator/C++ 编译器的解析路径、版本、类型、显式参数和会影响编译的环境字段。
+- Verilator/C++ 编译器的解析路径、版本、类型、显式参数，以及交给构建进程的完整环境摘要。更改 `CPATH` 等搜索路径会重新构建，缓存记录仅保存环境摘要。
 
 Stimulus Scenario 不属于构建指纹。每次运行只把各端口的 `segments` 激励写入私有 runtime
 plan，并传给已编译模型；watch lane 的 `expectedSegments` 仅用于结果比较，不会驱动 DUT。

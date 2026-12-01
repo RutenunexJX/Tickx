@@ -313,6 +313,11 @@ std::optional<ClockDomain> promptClockParameters(QWidget* parent, const Project&
                 numerator->selectAll();
                 return;
             }
+            if (!clockHighTicks(*candidate, {numeratorCandidate, denominatorCandidate})) {
+                error->setText(QObject::tr("The period and duty cycle must leave at least one high tick and one low tick."));
+                error->show();
+                return;
+            }
             period = candidate;
             parsedPhase = phaseCandidate;
             parsedNumerator = numeratorCandidate;
@@ -391,7 +396,7 @@ QuickLaneDraft makeQuickLane(const Project& project, const Scenario& scenario, L
         ClockDomain clock;
         clock.id = makeStableId("clock");
         clock.name = lane.name;
-        clock.period = std::max<Tick>(1, static_cast<Tick>(std::llround(
+        clock.period = std::max<Tick>(2, static_cast<Tick>(std::llround(
             10'000.0 / static_cast<double>(std::max<std::int64_t>(1, project.timeBase.picosecondsPerTick)))));
         clock.phase = 0;
         clock.dutyCycle = {1, 2};

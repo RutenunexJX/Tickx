@@ -210,6 +210,89 @@ private slots:
             << "formal SHA-256" << currentFormalHash;
     }
 
+    void standaloneRecovery_data()
+    {
+        QTest::addColumn<bool>("external");
+        QTest::addColumn<bool>("legacy");
+        QTest::newRow("unchanged-base") << false << false;
+        QTest::newRow("changed-after-draft") << true << false;
+        QTest::newRow("legacy-without-baseline") << true << true;
+    }
+
+    void standaloneRecovery()
+    {
+        QFETCH(bool, external);
+        QFETCH(bool, legacy);
+        QTemporaryDir dir;
+        const auto path = dir.filePath("standalone.wave.json");
+        wave::Project project;
+        project.id = "standalone";
+        project.name = "Standalone";
+        wave::Scenario scenario;
+        scenario.id = "scope";
+        scenario.name = "Scope";
+        scenario.duration = 100;
+        project.scenarios.push_back(scenario);
+        project.extensions["_tickxDeskGridRecoveryV2"] = R"("user extension")";
+        QString error;
+        QVERIFY(wave::saveProjectFileAtomic(project, path, &error));
+        auto writer = openProject(path, {});
+        QVERIFY(writer);
+        QVERIFY(editAndWaitForAutosave(*writer, 111));
+        writer.reset();
+        const auto draft = snapshot(path, {});
+        QCOMPARE(savedDuration(draft), 111);
+        if (legacy) {
+            auto old = wave::loadProjectFile(draft);
+            QVERIFY(old.ok());
+            old.project->extensions.erase("_tickxDeskGridRecoveryV2");
+            QVERIFY(wave::saveProjectFileAtomic(*old.project, draft, &error));
+        }
+        if (external) {
+            project.scenarios.front().duration = 444;
+            QVERIFY(wave::saveProjectFileAtomic(project, path, &error));
+            QFile changed(path);
+            QVERIFY(changed.open(QIODevice::ReadWrite));
+            QVERIFY(changed.setFileTime(QFileInfo(draft).lastModified().addSecs(2), QFileDevice::FileModificationTime));
+        }
+        const auto before = sha256(path);
+        const auto selected = wave::preferredProjectLoadPath(legacy ? draft : path);
+        QCOMPARE(selected, draft);
+        auto recovered = openProject(selected, {});
+        QVERIFY(recovered);
+        QCOMPARE(recovered->project().scenarios.front().duration, 111);
+        if (!legacy) QCOMPARE(recovered->project().extensions, project.extensions);
+        const auto native = QApplication::platformName() == "windows";
+        if (native) {
+            recovered->activateWindow();
+            QVERIFY(QTest::qWaitForWindowActive(recovered.get()));
+        }
+        bool conflict = false;
+        QTimer monitor;
+        connect(&monitor, &QTimer::timeout, recovered.get(), [&] {
+            if (auto* dialog = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                conflict = dialog->windowTitle().contains("changed on disk", Qt::CaseInsensitive);
+                dialog->reject();
+            }
+        });
+        monitor.start(15);
+        if (native) QTest::keyClick(recovered->windowHandle(), Qt::Key_S, Qt::ControlModifier);
+        else QVERIFY(QMetaObject::invokeMethod(recovered.get(), "saveProject", Qt::DirectConnection));
+        monitor.stop();
+        QCOMPARE(conflict, external);
+        QCOMPARE(savedDuration(path), external ? 444 : 111);
+        if (external) {
+            QCOMPARE(sha256(path), before);
+            QVERIFY(QFileInfo::exists(draft));
+            QVERIFY(!save(*recovered).value("ok").toBool());
+        } else {
+            QVERIFY(!QFileInfo::exists(draft));
+            const auto saved = wave::loadProjectFile(path);
+            QVERIFY(saved.ok());
+            QCOMPARE(saved.project->extensions, project.extensions);
+        }
+    }
+
 private:
     void writeDrafts()
     {

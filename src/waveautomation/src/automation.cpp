@@ -3834,7 +3834,7 @@ bool applyAddSignal(
             clock.activeEdge = *edge;
         }
         if (!clock.isValid()) {
-            error = QStringLiteral("Clock parameters are invalid.");
+            error = QStringLiteral("Clock parameters are invalid. The period and duty cycle must leave at least one high tick and one low tick.");
             return false;
         }
         lane.clockDomainId = clock.id;

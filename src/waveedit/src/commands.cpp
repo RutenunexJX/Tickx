@@ -1747,7 +1747,7 @@ AddLaneCommand::AddLaneCommand(
     if (clockDomain.id.empty()) clockDomain.id = makeStableId("clock");
     if (clockDomain.name.empty()) clockDomain.name = lane_.name;
     if (!clockDomain.isValid()) {
-        throw std::invalid_argument("clock domain is invalid");
+        throw std::invalid_argument("Invalid clock domain. Its period and duty cycle must leave at least one high tick and one low tick.");
     }
 
     if (lane_.kind != LaneKind::Clock) {
@@ -3477,7 +3477,7 @@ ChangeClockCommand::ChangeClockCommand(
     replacement.id = clockId_;
     replacement.dutyCycle.normalize();
     if (!replacement.isValid()) {
-        throw std::invalid_argument("replacement clock domain is invalid");
+        throw std::invalid_argument("Invalid clock domain. Its period and duty cycle must leave at least one high tick and one low tick.");
     }
     afterClock_ = std::move(replacement);
 

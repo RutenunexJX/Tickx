@@ -628,6 +628,14 @@ struct SnapshotOrigin {
 
 constexpr auto recoveryBaseKey = "_tickxDeskGridRecoveryV2";
 
+QJsonObject recoveryRecord(const Project& snapshot, const QString& scope)
+{
+    const auto field = snapshot.extensions.find(recoveryBaseKey);
+    if (field == snapshot.extensions.end()) return {};
+    const auto record = QJsonDocument::fromJson(QByteArray::fromStdString(field->second)).object();
+    return record.value("node") == scope && record.value("base").isString() ? record : QJsonObject{};
+}
+
 SnapshotOrigin snapshotOrigin(const QString& loadedPath)
 {
     if (sameProjectPath(loadedPath, untitledRecoveryPath())) return {};
@@ -698,7 +706,7 @@ bool MainWindow::sameProjectFileRevision(
 
 void MainWindow::addRecoveryBaseRevision(Project& snapshot) const
 {
-    if (recoveryScope_.isEmpty()) return;
+    if (projectFile_.isEmpty() && recoveryScope_.isEmpty()) return;
     const auto& revision = loadedProjectRevision_;
     const auto base = revision.state == ProjectFileRevision::State::Present ? QString::fromLatin1(revision.sha256.toHex())
         : revision.state == ProjectFileRevision::State::Missing ? QStringLiteral("missing") : QStringLiteral("unreadable");
@@ -708,17 +716,14 @@ void MainWindow::addRecoveryBaseRevision(Project& snapshot) const
     snapshot.extensions[recoveryBaseKey] = QJsonDocument(record).toJson(QJsonDocument::Compact).toStdString();
 }
 
-MainWindow::ProjectFileRevision MainWindow::readRecoveryBaseRevision(Project& snapshot, const QString& physicalPath) const
+MainWindow::ProjectFileRevision MainWindow::readRecoveryBaseRevision(Project& snapshot) const
 {
-    if (recoveryScope_.isEmpty()) return projectFileRevision(physicalPath);
-    const auto field = snapshot.extensions.find(recoveryBaseKey);
-    // A private draft without a verified baseline still requires an explicit choice before overwriting a file.
+    // Older drafts have no verified baseline. Saving over an existing file requires a choice.
     const ProjectFileRevision unknown{ProjectFileRevision::State::Unreadable, {}};
-    if (field == snapshot.extensions.end()) return unknown;
-    const auto record = QJsonDocument::fromJson(QByteArray::fromStdString(field->second)).object();
-    if (record.value("node").toString() != recoveryScope_) return unknown;
-    if (record.value("original").isString()) field->second = record.value("original").toString().toStdString();
-    else snapshot.extensions.erase(field);
+    const auto record = recoveryRecord(snapshot, recoveryScope_);
+    if (record.isEmpty()) return unknown;
+    if (record.value("original").isString()) snapshot.extensions[recoveryBaseKey] = record.value("original").toString().toStdString();
+    else snapshot.extensions.erase(recoveryBaseKey);
     const auto base = record.value("base").toString();
     if (base == QStringLiteral("missing")) return {};
     if (!isDeskGridNodeKey(base)) return unknown;
@@ -1424,12 +1429,13 @@ QString preferredProjectLoadPath(const QString& requestedPath, const QString& re
     const QFileInfo recoveryInfo(recoveryPath);
     if (!recoveryInfo.exists() || !recoveryInfo.isFile()) return requestedPath;
 
+    const auto draft = loadProjectFile(recoveryPath);
+    if (!draft.ok()) return requestedPath;
     const QFileInfo projectInfo(requestedPath);
     if (recoveryScope.isEmpty() && projectInfo.exists()
-        && recoveryInfo.lastModified() <= projectInfo.lastModified()) {
-        return requestedPath;
-    }
-    return loadProjectFile(recoveryPath).ok() ? recoveryPath : requestedPath;
+        && recoveryInfo.lastModified() <= projectInfo.lastModified()
+        && recoveryRecord(*draft.project, recoveryScope).isEmpty()) return requestedPath;
+    return recoveryPath;
 }
 
 MainWindow::MainWindow(
@@ -1465,7 +1471,7 @@ MainWindow::MainWindow(Project project, QString projectFile, QWidget* parent,
         projectFile_ = snapshotOrigin(projectFile_).projectPath;
         dirty_ = true;
     }
-    loadedProjectRevision_ = recoveredSnapshot ? readRecoveryBaseRevision(project_, projectFile_) : projectFileRevision(projectFile_);
+    loadedProjectRevision_ = recoveredSnapshot ? readRecoveryBaseRevision(project_) : projectFileRevision(projectFile_);
     if (!project_.scenarios.empty()) {
         activeScenarioIndex_ = initialScenarioIndex
             ? std::min(*initialScenarioIndex, project_.scenarios.size() - 1)
@@ -1841,7 +1847,9 @@ MainWindow::MainWindow(Project project, QString projectFile, QWidget* parent,
         &TraceCanvas::cursorChanged,
         this,
         [this](const qint64 tick, const QString& signalId, const QString& value) {
-            updateActiveActualSignal(signalId);
+            if (activeActualSignalId_ != signalId.toStdString()) {
+                updateActiveActualSignal(signalId);
+            }
             statusBar()->showMessage(
                 tr("Actual %1  %2 = %3")
                     .arg(QString::fromStdString(formatTick(tick, project_.timeBase)))
@@ -2140,7 +2148,7 @@ MainWindow::MainWindow(Project project, QString projectFile, QWidget* parent,
         this,
         &MainWindow::finishAutosave);
     initializeProjectFileMonitoring();
-    if (recoveredSnapshot && !recoveryScope_.isEmpty()) scheduleExternalProjectInspection();
+    if (recoveredSnapshot) scheduleExternalProjectInspection();
     statusBar()->hide();
     connect(statusBar(), &QStatusBar::messageChanged, this, [this](const QString& message) {
         static const QRegularExpression important(
@@ -3603,6 +3611,7 @@ void MainWindow::startPendingFstSignalLoad()
 {
     if (fstSignalLoadPaused_ || !traceIndex_
         || traceIndex_->format != TraceFormat::Fst
+        || (traceWatcher_ && traceWatcher_->isRunning())
         || !fstSignalLoadWatcher_ || fstSignalLoadWatcher_->isRunning()) {
         return;
     }
@@ -3665,45 +3674,57 @@ void MainWindow::startPendingFstSignalLoad()
 void MainWindow::finishFstSignalLoad()
 {
     const auto loaded = fstSignalLoadWatcher_->result();
+    fstSignalLoadCancelFlag_.reset();
+    if ((traceWatcher_ && traceWatcher_->isRunning()) || !traceIndex_
+        || traceIndex_->format != TraceFormat::Fst) return;
+    if (loaded && traceIndex_->identity != loaded->identity) {
+        startPendingFstSignalLoad();
+        return;
+    }
+    const auto stop = [this](const QString& message) {
+        if (fstComparePending_ && compareSummary_) {
+            compareSummary_->setText(message);
+            compareSummary_->setToolTip(message);
+        }
+        if (fstChecksPending_ && simulationCheckSummary_) {
+            simulationCheckSummary_->setText(message);
+            simulationCheckSummary_->setToolTip(message);
+        }
+        fstComparePending_ = false;
+        fstChecksPending_ = false;
+        fstSignalLoadPaused_ = true;
+        if (traceProgress_) traceProgress_->hide();
+        if (cancelTraceAction_) cancelTraceAction_->setEnabled(false);
+        if (traceSummary_) traceSummary_->setText(message);
+        statusBar()->showMessage(message, 10'000);
+    };
     if (!loaded) {
-        if (traceSummary_) traceSummary_->setText(tr("FST signal load returned no result"));
+        stop(tr("FST signal load returned no result. Re-import the trace."));
         return;
     }
     if (loaded->cancelled) {
         if (fstSignalLoadPaused_) {
-            if (traceSummary_) traceSummary_->setText(tr("FST signal loading paused"));
-            if (traceProgress_) traceProgress_->setVisible(false);
-            if (cancelTraceAction_) cancelTraceAction_->setEnabled(false);
+            stop(tr("FST signal loading paused"));
         } else {
             startPendingFstSignalLoad();
         }
         return;
     }
-    if (!traceIndex_ || traceIndex_->format != TraceFormat::Fst
-        || traceIndex_->identity != loaded->identity) {
-        startPendingFstSignalLoad();
-        return;
-    }
     if (!loaded->ok()) {
-        const auto message = tr("FST signal load failed: %1")
-            .arg(QString::fromStdString(loaded->errorSummary()));
-        if (traceSummary_) traceSummary_->setText(message);
-        statusBar()->showMessage(message, 10'000);
-        if (traceProgress_) traceProgress_->setVisible(false);
-        if (cancelTraceAction_) cancelTraceAction_->setEnabled(false);
-        fstComparePending_ = false;
-        fstChecksPending_ = false;
+        stop(tr("FST signal load failed: %1. Re-import the trace.")
+                 .arg(QString::fromStdString(loaded->errorSummary())));
         return;
     }
     std::string error;
-    if (!mergeLoadedTraceSignals(*traceIndex_, *loaded, &error)) {
-        const auto message = tr("FST signal load was rejected: %1")
-            .arg(QString::fromStdString(error));
-        if (traceSummary_) traceSummary_->setText(message);
-        statusBar()->showMessage(message, 10'000);
+    if (!mergeLoadedTraceSignals(*traceIndex_, std::move(*loaded), &error)) {
+        stop(tr("FST signal load was rejected: %1. Re-import the trace.")
+                 .arg(QString::fromStdString(error)));
         return;
     }
-    refreshTraceViews();
+    // A batch fills existing signals. Their identities, layout and time domain stay valid.
+    if (traceCanvas_) traceCanvas_->refreshLoadedSignals();
+    if (compareTraceCanvas_) compareTraceCanvas_->refreshLoadedSignals();
+    if (traceSignalBrowser_) traceSignalBrowser_->updateSummary();
     updateFstLoadStatus();
     startPendingFstSignalLoad();
 }
@@ -7680,13 +7701,11 @@ void MainWindow::exportArtifacts()
         return;
     }
 
-    auto baseName = QString::fromStdString(sanitizeIdentifier(scenario->name));
-    if (baseName.isEmpty()) baseName = QStringLiteral("scenario");
     QString writeError;
     if (!writeArtifactBundleAtomic(
             *result.artifacts,
             directory,
-            baseName,
+            scenarioImageBaseName(*scenario),
             &writeError)) {
         ui::MessageBox::critical(this, tr("Export failed"), writeError);
         return;
@@ -8071,6 +8090,8 @@ void MainWindow::startTraceImport(
 {
     if (!traceWatcher_ || traceWatcher_->isRunning()) return;
     cancelActiveFstSignalLoad(false);
+    fstComparePending_ = false;
+    fstChecksPending_ = false;
     pendingTracePath_ = QFileInfo(path).absoluteFilePath();
     pendingTraceId_ = std::move(traceId);
     pendingTraceFormat_ = format;
@@ -11699,7 +11720,7 @@ bool MainWindow::loadFromPath(const QString& path, const bool preferRecovery, QS
         Qt::CaseInsensitive);
     recoveryLoaded_ = recoveredSnapshot;
     projectFile_ = recoveredSnapshot ? snapshotOrigin(selectedPath).projectPath : selectedPath;
-    loadedProjectRevision_ = recoveredSnapshot ? readRecoveryBaseRevision(project_, projectFile_) : readRevision;
+    loadedProjectRevision_ = recoveredSnapshot ? readRecoveryBaseRevision(project_) : readRevision;
     activeScenarioIndex_ = rememberedActiveScenarioIndex().value_or(
         std::size_t{0});
     if (!projectFile_.isEmpty() && QFileInfo(projectFile_).isFile()) {
@@ -11736,7 +11757,7 @@ bool MainWindow::loadFromPath(const QString& path, const bool preferRecovery, QS
     if (compareTraceCanvas_) compareTraceCanvas_->hide();
     invalidateCompareResult();
     resetProjectFileMonitoring();
-    if (recoveredSnapshot && !recoveryScope_.isEmpty()) scheduleExternalProjectInspection();
+    if (recoveredSnapshot) scheduleExternalProjectInspection();
     if (dirty_) scheduleAutosave();
     return true;
 }
@@ -11766,7 +11787,9 @@ bool MainWindow::writeToPath(const QString& path, QString* automationError)
             conflict.setIcon(QMessageBox::Warning);
             conflict.setWindowTitle(tr("Project changed on disk"));
             conflict.setText(
-                tr("Another application changed this waveform after it was opened."));
+                recoveryLoaded_ && loadedProjectRevision_.state == ProjectFileRevision::State::Unreadable
+                    ? tr("The recovery draft has no verified revision for the original project.")
+                    : tr("Another application changed this waveform after it was opened."));
             conflict.setInformativeText(
                 tr("Reload it to preserve those changes, save this version under a new name, or explicitly overwrite the external changes."));
             auto* reload = conflict.addButton(

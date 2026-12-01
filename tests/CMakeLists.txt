@@ -265,7 +265,7 @@ if(WAVEWORKBENCH_ENABLE_WELLEN)
         fst_on_demand_ui_smoke.cpp
     )
     target_link_libraries(wave-fst-on-demand-ui-smoke
-        PRIVATE wavewidgets wavefst wavecore
+        PRIVATE wavewidgets wavefst wavecore waveintegration
                 Qt6::Core Qt6::Gui Qt6::Widgets)
     target_compile_definitions(wave-fst-on-demand-ui-smoke
         PRIVATE
@@ -278,6 +278,10 @@ if(WAVEWORKBENCH_ENABLE_WELLEN)
         COMMAND wave-fst-on-demand-ui-smoke
                 "${CMAKE_BINARY_DIR}/fst-on-demand-ui-smoke.png"
     )
+    foreach(operation IN ITEMS compare checks)
+        add_test(NAME wave-fst-reimport-${operation}
+            COMMAND wave-fst-on-demand-ui-smoke "${CMAKE_BINARY_DIR}/fst-reimport-${operation}.png" ${operation})
+    endforeach()
 endif()
 
 add_executable(wave-timeline-viewport-test timeline_viewport_test.cpp)

@@ -1659,11 +1659,9 @@ StimulusScenarioParseResult parseZeroSlackStimulusScenario(
                 return result;
             }
             const auto edge = clockEdgeFromString(edgeText);
-            if (!edge || !clock.dutyCycle.isValid()
-                || clock.dutyCycle.numerator <= 0
-                || clock.dutyCycle.numerator >= clock.dutyCycle.denominator
+            if (!edge || !clockHighTicks(clock.period, clock.dutyCycle)
                 || (initialText != "0" && initialText != "1")) {
-                result.error = QStringLiteral("%1 contains an invalid clock configuration")
+                result.error = QStringLiteral("%1 contains an invalid clock configuration. The period and duty cycle must leave at least one high tick and one low tick.")
                                    .arg(clockContext);
                 return result;
             }

@@ -43,7 +43,7 @@ enum class ClockEdge {
 struct ClockDomain {
     std::string id;
     std::string name;
-    Tick period{1};
+    Tick period{2};
     Tick phase{0};
     Rational dutyCycle{1, 2};
     ClockEdge activeEdge{ClockEdge::Rising};

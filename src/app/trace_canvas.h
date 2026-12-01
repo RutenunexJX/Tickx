@@ -27,6 +27,7 @@ public:
     void setVisibleSignalIds(const std::set<std::string>& signalIds);
     void setDifferenceRanges(std::vector<std::pair<Tick, Tick>> ranges);
     void refreshTrace();
+    void refreshLoadedSignals();
     void revealTick(Tick tick);
     void revealSignal(const QString& signalId);
     void setActiveSignal(const QString& signalId);
@@ -50,6 +51,7 @@ protected:
 private:
     [[nodiscard]] Tick visibleStart() const noexcept;
     [[nodiscard]] Tick visibleEnd() const noexcept;
+    [[nodiscard]] Tick maximumViewStart() const noexcept;
     [[nodiscard]] double tickToX(Tick tick) const noexcept;
     [[nodiscard]] Tick xToTick(double x) const noexcept;
     void updateScrollBars();
@@ -65,6 +67,7 @@ private:
     std::vector<std::pair<Tick, Tick>> differenceRanges_;
     TimelineViewport timeline_{0, 0, 0.01, 230.0, 0.0};
     bool fitPending_{false};
+    bool fittedToTrace_{false};
     std::string activeSignalId_;
 };
 

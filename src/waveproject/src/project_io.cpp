@@ -677,7 +677,7 @@ std::optional<ClockDomain> clockFromJson(const QJsonValue& value, QString& error
         {"id", "name", "periodTick", "phaseTick", "dutyNumerator",
          "dutyDenominator", "activeEdge", "resetRelation"});
     if (!clock.isValid()) {
-        error = QStringLiteral("Clock domain %1 is invalid").arg(qString(clock.name));
+        error = QStringLiteral("Clock domain %1 is invalid. Its period and duty cycle must leave at least one high tick and one low tick.").arg(qString(clock.name));
         return std::nullopt;
     }
     return clock;

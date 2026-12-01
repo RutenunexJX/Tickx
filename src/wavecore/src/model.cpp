@@ -703,7 +703,8 @@ char clockValueAt(
     const Lane& clockLane,
     const Tick tick) noexcept
 {
-    if (!clock.isValid() || clockLane.kind != LaneKind::Clock) return 'X';
+    const auto highTicks = clockHighTicks(clock.period, clock.dutyCycle);
+    if (clock.id.empty() || !highTicks || clockLane.kind != LaneKind::Clock) return 'X';
     if (const auto overrideMode = clockOverrideAt(clockLane, tick)) {
         return *overrideMode == ClockOverrideMode::Gated ? '0' : 'X';
     }
@@ -713,8 +714,7 @@ char clockValueAt(
     const auto relative = static_cast<std::uint64_t>(tick)
         - static_cast<std::uint64_t>(clock.phase);
     const auto position = relative % static_cast<std::uint64_t>(clock.period);
-    const auto highTicks = *clockHighTicks(clock.period, clock.dutyCycle);
-    return position < static_cast<std::uint64_t>(highTicks) ? '1' : '0';
+    return position < static_cast<std::uint64_t>(*highTicks) ? '1' : '0';
 }
 
 void normalizeSegments(

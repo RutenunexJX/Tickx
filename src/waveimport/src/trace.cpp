@@ -23,6 +23,7 @@ std::string trim(std::string text)
         return std::isspace(character) != 0;
     }).base();
     if (first >= last) return {};
+    if (first == text.begin() && last == text.end()) return text;
     return std::string(first, last);
 }
 
@@ -136,7 +137,7 @@ public:
                 reportProgress(options_, linesRead_, 0);
             }
             while (position_ < line_.size()
-                && std::isspace(static_cast<unsigned char>(line_[position_])) != 0) {
+                && isWhitespace(line_[position_])) {
                 ++position_;
             }
             if (position_ == line_.size()) {
@@ -147,7 +148,7 @@ public:
             }
             const auto start = position_;
             while (position_ < line_.size()
-                && std::isspace(static_cast<unsigned char>(line_[position_])) == 0) {
+                && !isWhitespace(line_[position_])) {
                 ++position_;
             }
             token.assign(line_, start, position_ - start);
@@ -166,6 +167,11 @@ public:
     [[nodiscard]] bool wasCancelled() const noexcept { return cancelled_; }
 
 private:
+    static bool isWhitespace(const char character) noexcept
+    {
+        return character == ' ' || (character >= '\t' && character <= '\r');
+    }
+
     std::istream& input_;
     const TraceParseOptions& options_;
     std::string line_;
@@ -179,30 +185,31 @@ private:
 
 std::string normalizedLogicValue(std::string value)
 {
+    if (value == "0" || value == "1") return value;
     value = trim(std::move(value));
-    std::transform(value.begin(), value.end(), value.begin(), [](const unsigned char character) {
-        const auto lowered = static_cast<char>(std::tolower(character));
-        if (lowered == 'x' || lowered == 'u' || lowered == 'w' || lowered == '-') return 'X';
-        if (lowered == 'z') return 'Z';
-        if (lowered == 'h') return '1';
-        if (lowered == 'l') return '0';
-        return static_cast<char>(character);
+    std::transform(value.begin(), value.end(), value.begin(), [](const char character) {
+        switch (character) {
+        case 'x': case 'X': case 'u': case 'U': case 'w': case 'W': case '-': return 'X';
+        case 'z': case 'Z': return 'Z';
+        case 'h': case 'H': return '1';
+        case 'l': case 'L': return '0';
+        default: return character;
+        }
     });
     return value;
 }
 
-void appendTransition(TraceSignal& signal, const Tick tick, std::string value)
+void appendTransition(TraceSignal& signal, const Tick tick, const std::string& value)
 {
-    value = normalizedLogicValue(std::move(value));
     if (signal.transitions.empty()) {
-        signal.transitions.push_back({tick, std::move(value)});
+        signal.transitions.push_back({tick, value});
         return;
     }
     auto& last = signal.transitions.back();
     if (last.tick == tick) {
-        last.value = std::move(value);
+        last.value = value;
     } else if (last.value != value) {
-        signal.transitions.push_back({tick, std::move(value)});
+        signal.transitions.push_back({tick, value});
     }
 }
 
@@ -776,7 +783,7 @@ TraceParseResult parseVcd(std::istream& input, const TraceParseOptions& options)
             }
             // Do not swallow a following directive/time marker when an identifier
             // is missing. A declared identifier takes precedence in this position.
-            if (!signalsByCode.contains(code) && (code.front() == '$' || code.front() == '#')) {
+            if ((code.front() == '$' || code.front() == '#') && !signalsByCode.contains(code)) {
                 reader.putBack(std::move(code));
                 if (!ignoredType)
                     addDiagnostic(result, TraceDiagnosticSeverity::Warning, lineNumber, "Malformed VCD vector value.");
@@ -793,8 +800,9 @@ TraceParseResult parseVcd(std::istream& input, const TraceParseOptions& options)
                 "VCD value references undeclared identifier code '" + code + "'.");
             continue;
         }
+        const auto normalized = normalizedLogicValue(std::move(value));
         for (const auto signalIndex : targets->second) {
-            appendTransition(index.traceSignals[signalIndex], currentTick, value);
+            appendTransition(index.traceSignals[signalIndex], currentTick, normalized);
         }
     }
 
@@ -942,7 +950,7 @@ TraceParseResult parseCsv(std::istream& input, const TraceParseOptions& options)
             if (fields[column].empty()) continue;
             auto& signal = index.traceSignals[column - 1];
             signal.width = std::max(signal.width, inferWidth(fields[column]));
-            appendTransition(signal, *tick, fields[column]);
+            appendTransition(signal, *tick, normalizedLogicValue(fields[column]));
         }
     }
 

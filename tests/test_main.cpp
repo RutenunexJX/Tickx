@@ -4921,6 +4921,21 @@ void testFstMetadataAndOnDemandSignals()
     expect(!wave::mergeLoadedTraceSignals(merged, changedSource, &mergeError),
            "FST batch from a changed source file was merged into metadata");
 
+    auto freshIndex = *metadata.index;
+    auto owned = loaded;
+    auto missing = owned.loadedSignals.front();
+    missing.id += "-missing";
+    owned.loadedSignals.push_back(std::move(missing));
+    const auto* transitionStorage = owned.loadedSignals.front().transitions.data();
+    expect(!wave::mergeLoadedTraceSignals(freshIndex, std::move(owned), &mergeError)
+               && !freshIndex.findSignal(counter->id)->transitionsLoaded
+               && owned.loadedSignals.front().transitions.data() == transitionStorage,
+           "a rejected batch partially consumed signal data");
+    owned.loadedSignals.pop_back();
+    expect(wave::mergeLoadedTraceSignals(freshIndex, std::move(owned), &mergeError)
+               && freshIndex.findSignal(counter->id)->transitions.data() == transitionStorage,
+           "the validated FST batch did not transfer its signal data");
+
     wave::FstTraceReaderLimits batchLimit;
     batchLimit.maxSignalsPerRequest = 0;
     const auto rejectedBatch = wave::loadFstSignalsFile(

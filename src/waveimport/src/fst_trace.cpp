@@ -304,7 +304,9 @@ bool parseSignal(
     }
     Tick previous = std::numeric_limits<Tick>::min();
     if (transitions.isArray()) {
-        for (const auto& item : transitions.toArray()) {
+        const auto entries = transitions.toArray();
+        signal.transitions.reserve(static_cast<std::size_t>(entries.size()));
+        for (const auto& item : entries) {
             if (!item.isObject()) {
                 error = "Wellen reader transition entry is not an object.";
                 return false;
@@ -509,10 +511,13 @@ TraceSignalLoadResult loadFstSignalsFile(
     return result;
 }
 
-bool mergeLoadedTraceSignals(
+namespace {
+template<class StoreTransitions>
+bool mergeSignalBatch(
     TraceIndex& index,
     const TraceSignalLoadResult& loaded,
-    std::string* error)
+    std::string* error,
+    StoreTransitions store)
 {
     const auto fail = [error](std::string message) {
         if (error) *error = std::move(message);
@@ -529,6 +534,8 @@ bool mergeLoadedTraceSignals(
         return fail("FST source file changed between metadata and signal loading.");
     }
     std::set<std::string> ids;
+    std::vector<TraceSignal*> targets;
+    targets.reserve(loaded.loadedSignals.size());
     for (const auto& incoming : loaded.loadedSignals) {
         if (!incoming.transitionsLoaded || !ids.insert(incoming.id).second) {
             return fail("FST signal batch contains invalid or duplicate signals.");
@@ -541,17 +548,32 @@ bool mergeLoadedTraceSignals(
             || target->width != incoming.width) {
             return fail("FST signal metadata changed between metadata and signal loading.");
         }
+        targets.push_back(target);
     }
-    for (const auto& incoming : loaded.loadedSignals) {
-        auto* target = index.findSignal(incoming.id);
-        target->transitions = incoming.transitions;
-        target->transitionsLoaded = true;
+    for (std::size_t i = 0; i < targets.size(); ++i) {
+        store(*targets[i], i);
+        targets[i]->transitionsLoaded = true;
     }
     index.transitionCount = 0;
     for (const auto& signal : index.traceSignals) {
         index.transitionCount += signal.transitions.size();
     }
     return true;
+}
+} // namespace
+
+bool mergeLoadedTraceSignals(TraceIndex& index, const TraceSignalLoadResult& loaded, std::string* error)
+{
+    return mergeSignalBatch(index, loaded, error, [&](TraceSignal& target, std::size_t i) {
+        target.transitions = loaded.loadedSignals[i].transitions;
+    });
+}
+
+bool mergeLoadedTraceSignals(TraceIndex& index, TraceSignalLoadResult&& loaded, std::string* error)
+{
+    return mergeSignalBatch(index, loaded, error, [&](TraceSignal& target, std::size_t i) {
+        target.transitions = std::move(loaded.loadedSignals[i].transitions);
+    });
 }
 
 } // namespace wave

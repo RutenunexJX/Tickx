@@ -69,6 +69,28 @@ wave::Project fixture(int count)
 }
 }
 
+bool exportTo(wave::MainWindow& window, QAction* action, const QDir& output)
+{
+    bool directoryAccepted = false;
+    QTimer::singleShot(0, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        auto* buttons = dialog->findChild<QDialogButtonBox*>();
+        if (dialog->objectName() != "ExportOptionsDialog" || !buttons) { dialog->reject(); return; }
+        QTimer::singleShot(0, &window, [&] {
+            auto* active = QApplication::activeModalWidget();
+            if (auto* picker = qobject_cast<QFileDialog*>(active)) {
+                picker->setDirectory(output.absolutePath());
+                picker->selectFile(output.absolutePath());
+                directoryAccepted = QMetaObject::invokeMethod(picker, "accept");
+            } else if (active) active->close();
+        });
+        buttons->button(QDialogButtonBox::Ok)->click();
+    });
+    action->trigger();
+    return directoryAccepted;
+}
+
 class ExportNavigationTest final : public QObject {
     Q_OBJECT
 private slots:
@@ -170,6 +192,96 @@ private slots:
         QCOMPARE(fileBytes(previousSvg.fileName()), QByteArray("existing image"));
     }
 
+    void collidingScenarioImages_data()
+    {
+        QTest::addColumn<QString>("first");
+        QTest::addColumn<QString>("second");
+        QTest::newRow("punctuation") << "A / B" << "A ? B";
+        QTest::newRow("non-ascii") << QStringLiteral("上电") << QStringLiteral("复位");
+        QTest::newRow("same-title") << "Reset" << "Reset";
+    }
+
+    void collidingScenarioImages()
+    {
+        QFETCH(QString, first);
+        QFETCH(QString, second);
+        auto project = fixture(3);
+        auto& a = project.scenarios.front();
+        a.name = first.toStdString();
+        a.id = "node-a";
+        auto b = a;
+        b.name = second.toStdString();
+        b.id = "node-b";
+        b.lanes.back().name = "SECOND_SIGNAL";
+        QTemporaryDir directory;
+        QString error;
+        const auto exportOne = [&](const wave::Scenario& scenario) {
+            auto bundle = wave::generateArtifactBundle(project, scenario);
+            if (!bundle.ok() || !wave::writeArtifactBundleAtomic(*bundle.artifacts, directory.path(),
+                    wave::scenarioImageBaseName(scenario), &error)) return wave::ArtifactBundle{};
+            return std::move(*bundle.artifacts);
+        };
+        const auto original = exportOne(a);
+        QVERIFY2(!original.png.isEmpty(), qPrintable(error));
+        const QDir out(directory.path());
+        const auto aStem = wave::scenarioImageBaseName(a);
+        const auto other = exportOne(b);
+        QVERIFY2(!other.png.isEmpty(), qPrintable(error));
+        QStringList svgs = out.entryList({"*.svg"}, QDir::Files);
+        QCOMPARE(svgs.size(), 2);
+        QCOMPARE(out.entryList({"*.png"}, QDir::Files).size(), 2);
+        QVERIFY(svgs.removeOne(aStem + ".svg"));
+        const auto bStem = QFileInfo(svgs.front()).completeBaseName();
+        QCOMPARE(fileBytes(out.filePath(aStem + ".svg")), original.svg);
+        QCOMPARE(fileBytes(out.filePath(aStem + ".png")), original.png);
+        QCOMPARE(fileBytes(out.filePath(bStem + ".svg")), other.svg);
+        QCOMPARE(fileBytes(out.filePath(bStem + ".png")), other.png);
+        QVERIFY(other.svg.contains("SECOND_SIGNAL"));
+        QVERIFY(QImage::fromData(original.png) != QImage::fromData(other.png));
+        b.lanes.back().name = "SECOND_UPDATED";
+        const auto updated = exportOne(b);
+        QVERIFY2(!updated.png.isEmpty(), qPrintable(error));
+        QCOMPARE(out.entryList(QDir::Files).size(), 4);
+        QCOMPARE(fileBytes(out.filePath(bStem + ".svg")), updated.svg);
+        QCOMPARE(fileBytes(out.filePath(bStem + ".png")), updated.png);
+        QCOMPARE(fileBytes(out.filePath(aStem + ".svg")), original.svg);
+        QCOMPARE(fileBytes(out.filePath(aStem + ".png")), original.png);
+    }
+
+    void exportTwoScenariosFromEditor()
+    {
+        QTemporaryDir directory;
+        auto project = fixture(3);
+        project.scenarios.front().name = "Power / Reset";
+        auto second = project.scenarios.front();
+        second.id = "reset";
+        second.name = "Power ? Reset";
+        second.lanes.back().name = "RESET_ONLY";
+        project.scenarios.push_back(second);
+        wave::MainWindow window(project, {});
+        window.show();
+        auto* selector = window.findChild<QComboBox*>("WaveformSelector");
+        auto* action = window.findChild<QAction*>("ExportImagesAction");
+        QVERIFY(directory.isValid() && selector && action);
+        const QDir out(directory.path());
+        selector->setCurrentIndex(0);
+        QVERIFY(exportTo(window, action, out));
+        const auto svg = fileBytes(out.filePath("Power_Reset.svg"));
+        const auto png = fileBytes(out.filePath("Power_Reset.png"));
+        QVERIFY(svg.contains("Power / Reset") && !QImage::fromData(png).isNull());
+        selector->setCurrentIndex(1);
+        QVERIFY(exportTo(window, action, out));
+        auto files = out.entryList({"*.svg"}, QDir::Files);
+        QCOMPARE(files.size(), 2);
+        QCOMPARE(out.entryList({"*.png"}, QDir::Files).size(), 2);
+        QVERIFY(files.removeOne("Power_Reset.svg"));
+        QVERIFY(fileBytes(out.filePath(files.front())).contains("RESET_ONLY"));
+        const auto other = QImage(out.filePath(QFileInfo(files.front()).completeBaseName() + ".png"));
+        QVERIFY(!other.isNull() && other != QImage::fromData(png));
+        QCOMPARE(fileBytes(out.filePath("Power_Reset.svg")), svg);
+        QCOMPARE(fileBytes(out.filePath("Power_Reset.png")), png);
+    }
+
     void exportFromCurrentEditorStyle()
     {
         QTemporaryDir temporary;
@@ -203,24 +315,7 @@ private slots:
             QCOMPARE(wave::signalStyleSettings(window.project().extensions).preset, preset);
             const QDir output(evidence.isEmpty() ? temporary.filePath(preset) : QDir(evidence).filePath(preset));
             QVERIFY(QDir().mkpath(output.absolutePath()));
-            bool directoryAccepted = false;
-            QTimer::singleShot(0, &window, [&] {
-                auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
-                if (!dialog) return;
-                auto* buttons = dialog->findChild<QDialogButtonBox*>();
-                if (dialog->objectName() != "ExportOptionsDialog" || !buttons) { dialog->reject(); return; }
-                QTimer::singleShot(0, &window, [&] {
-                    auto* active = QApplication::activeModalWidget();
-                    if (auto* picker = qobject_cast<QFileDialog*>(active)) {
-                        picker->setDirectory(output.absolutePath());
-                        picker->selectFile(output.absolutePath());
-                        directoryAccepted = QMetaObject::invokeMethod(picker, "accept");
-                    } else if (active) active->close();
-                });
-                buttons->button(QDialogButtonBox::Ok)->click();
-            });
-            exportImages->trigger();
-            QVERIFY(directoryAccepted);
+            QVERIFY(exportTo(window, exportImages, output));
             QCOMPARE(output.entryList(QDir::Files, QDir::Name),
                      QStringList({"Request_acknowledge.png", "Request_acknowledge.svg"}));
             const QImage png(output.filePath("Request_acknowledge.png"));

@@ -233,8 +233,8 @@ void addClockBoundaries(
     const Tick end,
     std::vector<Tick>& boundaries)
 {
-    const auto highTicks = clock.period * clock.dutyCycle.numerator
-        / clock.dutyCycle.denominator;
+    const auto highTicks = clockHighTicks(clock.period, clock.dutyCycle);
+    if (!highTicks) return;
     const auto relative = start - clock.phase;
     auto cycle = relative / clock.period;
     if (relative < 0 && relative % clock.period != 0) --cycle;
@@ -250,7 +250,7 @@ void addClockBoundaries(
         }
         const auto base = clock.phase + cycle * clock.period;
         Tick falling = 0;
-        if (!checkedAdd(base, highTicks, falling)) break;
+        if (!checkedAdd(base, *highTicks, falling)) break;
         if (base > end && falling > end) break;
         if (base > start && base < end) boundaries.push_back(base);
         if (falling > start && falling < end) boundaries.push_back(falling);

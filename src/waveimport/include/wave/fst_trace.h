@@ -47,5 +47,9 @@ struct TraceSignalLoadResult {
     TraceIndex& index,
     const TraceSignalLoadResult& loaded,
     std::string* error = nullptr);
+[[nodiscard]] bool mergeLoadedTraceSignals(
+    TraceIndex& index,
+    TraceSignalLoadResult&& loaded,
+    std::string* error = nullptr);
 
 } // namespace wave

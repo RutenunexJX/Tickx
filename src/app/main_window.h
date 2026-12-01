@@ -192,7 +192,7 @@ private:
         State state{State::Missing};
         QByteArray sha256;
     };
-    [[nodiscard]] ProjectFileRevision readRecoveryBaseRevision(Project& snapshot, const QString& physicalPath) const;
+    [[nodiscard]] ProjectFileRevision readRecoveryBaseRevision(Project& snapshot) const;
     void addRecoveryBaseRevision(Project& snapshot) const;
 
     struct ExternalProjectChangeSummary {

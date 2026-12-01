@@ -9,6 +9,7 @@
 #include <QPaintEvent>
 #include <QResizeEvent>
 #include <QScrollBar>
+#include <QSignalBlocker>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -86,7 +87,11 @@ TraceCanvas::TraceCanvas(QWidget* parent)
     setFrameShape(QFrame::NoFrame);
     horizontalScrollBar()->setRange(0, 0);
     verticalScrollBar()->setRange(0, 0);
-    connect(horizontalScrollBar(), &QScrollBar::valueChanged, viewport(), qOverload<>(&QWidget::update));
+    connect(horizontalScrollBar(), &QScrollBar::valueChanged, this, [this](int value) {
+        if (!trace_) return;
+        const long double range = static_cast<long double>(maximumViewStart()) - trace_->startTick;
+        setViewStart(clampedRound(trace_->startTick + range * value / kScrollResolution));
+    });
     connect(verticalScrollBar(), &QScrollBar::valueChanged, viewport(), qOverload<>(&QWidget::update));
 }
 
@@ -109,6 +114,7 @@ void TraceCanvas::setTrace(
         }
     }
     fitPending_ = trace_ != nullptr;
+    fittedToTrace_ = false;
     updateScrollBars();
     if (viewport()->width() > kNameWidth + 20 && fitPending_) fitTrace();
     viewport()->update();
@@ -137,17 +143,27 @@ void TraceCanvas::setDifferenceRanges(std::vector<std::pair<Tick, Tick>> ranges)
 
 void TraceCanvas::refreshTrace()
 {
-    // Keep scale and relative scroll position when the same trace is aligned.
-    if (trace_) timeline_.setDomain(trace_->startTick, trace_->endTick);
+    // Alignment shifts the domain and the visible origin by the same number of ticks.
+    if (trace_) setViewStart(clampedRound(static_cast<long double>(visibleStart())
+        + (static_cast<long double>(trace_->endTick) - timeline_.domainEnd())));
     updateScrollBars();
     viewport()->update();
+}
+
+void TraceCanvas::refreshLoadedSignals()
+{
+    if (fittedToTrace_) {
+        fitTrace();
+    } else {
+        viewport()->update();
+    }
 }
 
 void TraceCanvas::revealTick(const Tick tick)
 {
     if (!trace_) return;
-    const auto span = visibleEnd() - visibleStart();
-    setViewStart(tick - span / 2);
+    const auto span = static_cast<long double>(visibleEnd()) - visibleStart();
+    setViewStart(clampedRound(static_cast<long double>(tick) - span / 2));
 }
 
 void TraceCanvas::revealSignal(const QString& signalId)
@@ -185,8 +201,9 @@ void TraceCanvas::fitTrace()
     timeline_.setPixelsPerTick(TimelineViewport::fittedPixelsPerTick(
         trace_->startTick, trace_->endTick, width));
     fitPending_ = false;
+    fittedToTrace_ = true;
     updateScrollBars();
-    horizontalScrollBar()->setValue(0);
+    setViewStart(trace_->startTick);
     viewport()->update();
 }
 
@@ -204,49 +221,29 @@ void TraceCanvas::zoomOut()
 
 Tick TraceCanvas::visibleStart() const noexcept
 {
-    if (!trace_) return 0;
-    const auto drawable = std::max(1, viewport()->width() - kNameWidth);
-    const auto visibleSpan = static_cast<long double>(drawable)
-        / timeline_.pixelsPerTick();
-    const auto duration = static_cast<long double>(trace_->endTick)
-        - static_cast<long double>(trace_->startTick);
-    const auto scrollable = std::max(0.0L, duration - visibleSpan);
-    if (scrollable <= 0.0L || horizontalScrollBar()->maximum() <= 0) {
-        return trace_->startTick;
-    }
-    const auto ratio = static_cast<long double>(horizontalScrollBar()->value())
-        / horizontalScrollBar()->maximum();
-    return clampedRound(static_cast<long double>(trace_->startTick) + ratio * scrollable);
+    return timeline_.domainStart();
 }
 
 Tick TraceCanvas::visibleEnd() const noexcept
 {
-    if (!trace_) return 0;
+    return timeline_.visibleEnd(viewport()->width());
+}
+
+Tick TraceCanvas::maximumViewStart() const noexcept
+{
     const auto drawable = std::max(1, viewport()->width() - kNameWidth);
-    const auto span = static_cast<long double>(drawable)
-        / timeline_.pixelsPerTick();
-    return std::min(
-        trace_->endTick,
-        clampedRound(static_cast<long double>(visibleStart()) + span));
+    return std::max(trace_->startTick, clampedRound(static_cast<long double>(trace_->endTick)
+        - static_cast<long double>(drawable) / timeline_.pixelsPerTick()));
 }
 
 double TraceCanvas::tickToX(const Tick tick) const noexcept
 {
-    auto viewport = timeline_;
-    viewport.setPixelOffset(
-        static_cast<double>(visibleStart() - trace_->startTick)
-        * timeline_.pixelsPerTick());
-    return viewport.pixelForTick(tick);
+    return timeline_.pixelForTick(tick);
 }
 
 Tick TraceCanvas::xToTick(const double x) const noexcept
 {
-    if (!trace_) return 0;
-    auto viewport = timeline_;
-    viewport.setPixelOffset(
-        static_cast<double>(visibleStart() - trace_->startTick)
-        * timeline_.pixelsPerTick());
-    return viewport.tickAtPixel(x);
+    return timeline_.tickAtPixel(x);
 }
 
 void TraceCanvas::updateScrollBars()
@@ -264,7 +261,8 @@ void TraceCanvas::updateScrollBars()
     const auto drawable = std::max(1, viewport()->width() - kNameWidth);
     const auto visibleSpan = static_cast<long double>(drawable)
         / timeline_.pixelsPerTick();
-    if (duration <= visibleSpan) {
+    const auto origin = visibleStart();
+    if (maximumViewStart() == trace_->startTick) {
         horizontalScrollBar()->setRange(0, 0);
     } else {
         horizontalScrollBar()->setRange(0, kScrollResolution);
@@ -274,34 +272,28 @@ void TraceCanvas::updateScrollBars()
                 1,
                 kScrollResolution));
     }
+    setViewStart(origin);
 }
 
 void TraceCanvas::setViewStart(const Tick tick)
 {
-    if (!trace_ || horizontalScrollBar()->maximum() <= 0) return;
-    const auto drawable = std::max(1, viewport()->width() - kNameWidth);
-    const auto visibleSpan = static_cast<long double>(drawable)
-        / timeline_.pixelsPerTick();
-    const auto scrollable = std::max(
-        0.0L,
-        static_cast<long double>(trace_->endTick)
-            - static_cast<long double>(trace_->startTick)
-            - visibleSpan);
-    if (scrollable <= 0.0L) {
-        horizontalScrollBar()->setValue(0);
-        return;
-    }
-    const auto relative = std::clamp(
-        static_cast<long double>(tick) - static_cast<long double>(trace_->startTick),
-        0.0L,
-        scrollable);
-    horizontalScrollBar()->setValue(
-        static_cast<int>(std::llround(relative / scrollable * kScrollResolution)));
+    if (!trace_) return;
+    const auto maximum = maximumViewStart();
+    const auto origin = std::clamp(tick, trace_->startTick, maximum);
+    if (origin != trace_->startTick) fittedToTrace_ = false;
+    timeline_.setDomain(origin, trace_->endTick);
+    const long double range = static_cast<long double>(maximum) - trace_->startTick;
+    const long double offset = static_cast<long double>(origin) - trace_->startTick;
+    const QSignalBlocker blocker(horizontalScrollBar());
+    horizontalScrollBar()->setValue(range > 0
+        ? static_cast<int>(std::llround(offset / range * kScrollResolution)) : 0);
+    viewport()->update();
 }
 
 void TraceCanvas::setZoom(const double pixelsPerTick, const double anchorX)
 {
     if (!trace_) return;
+    fittedToTrace_ = false;
     const auto anchorTick = xToTick(anchorX);
     timeline_.setPixelsPerTick(pixelsPerTick);
     updateScrollBars();
@@ -431,6 +423,9 @@ void TraceCanvas::paintEvent(QPaintEvent* event)
         const auto transitions = signal.visibleTransitions(start, end, true);
         if (transitions.empty()) continue;
         if (signal.width == 1) {
+            const QPen bitPen(theme.bit, 1.5);
+            QPainterPath path;
+            path.reserve(3);
             const auto rampAt = [&](std::size_t index) {
                 if (!canvasStyle.trapezoid || index == 0 || index >= transitions.size()) return 0.0;
                 const auto& before = transitions[index-1];
@@ -444,30 +439,34 @@ void TraceCanvas::paintEvent(QPaintEvent* event)
                     ? std::min(end,transitions[index+1].tick) : end)-boundary;
                 return std::max(0.0,std::min({canvasStyle.ramp,beforeWidth*.22,afterWidth*.22}));
             };
+            double rightRamp = 0.0;
             for (std::size_t index = 0; index < transitions.size(); ++index) {
                 const auto& transition = transitions[index];
+                const auto leftRamp = rightRamp;
+                rightRamp = rampAt(index + 1);
                 const auto segmentStart = std::max(start, transition.tick);
                 const auto segmentEnd = index + 1 < transitions.size()
                     ? std::min(end, transitions[index + 1].tick)
                     : end;
                 if (segmentEnd < segmentStart) continue;
-                const auto color = valueColor(theme, transition.value, false);
-                painter.setPen(QPen(color, 1.5));
                 if (isHigh(transition.value) || isLow(transition.value)) {
                     const auto y = isHigh(transition.value) ? top + 11 : bottom - 11;
-                    QPainterPath path;
-                    path.moveTo(tickToX(segmentStart)+rampAt(index), y);
-                    path.lineTo(tickToX(segmentEnd)-rampAt(index+1), y);
+                    const auto right = tickToX(segmentEnd);
+                    path.clear();
+                    path.moveTo(tickToX(segmentStart) + leftRamp, y);
+                    path.lineTo(right - rightRamp, y);
                     if (index + 1 < transitions.size()) {
                         const auto nextY = isHigh(transitions[index + 1].value)
                             ? top + 11
                             : isLow(transitions[index + 1].value)
                                 ? bottom - 11
                                 : top + kRowHeight / 2;
-                        path.lineTo(tickToX(transitions[index+1].tick)+rampAt(index+1), nextY);
+                        path.lineTo(right + rightRamp, nextY);
                     }
-                    painter.strokePath(path,painter.pen());
+                    painter.strokePath(path, bitPen);
                 } else {
+                    const auto color = valueColor(theme, transition.value, false);
+                    painter.setPen(QPen(color, 1.5));
                     const QRectF box(
                         tickToX(segmentStart),
                         top + 9,
@@ -536,8 +535,8 @@ void TraceCanvas::wheelEvent(QWheelEvent* event)
         return;
     }
     if ((event->modifiers() & Qt::ShiftModifier) != 0) {
-        horizontalScrollBar()->setValue(
-            horizontalScrollBar()->value() - event->angleDelta().y() * 500);
+        const auto span = static_cast<long double>(visibleEnd()) - visibleStart();
+        setViewStart(clampedRound(visibleStart() - event->angleDelta().y() * span / 480));
         event->accept();
         return;
     }
