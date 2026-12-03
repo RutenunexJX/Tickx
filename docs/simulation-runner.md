@@ -174,12 +174,12 @@ Stimulus、契约、能力限制、工具链、harness、构建、运行、VCD �
 
 宿主以 `Tickx --load-first-trace result.wave.json` 打开结果时，Tickx
 会异步载入首个 trace 引用，不阻塞窗口创建；普通项目打开行为不受影响。结果工作区上方
-为可编辑的 `Stimulus`，下方为只读的 `Actual`，并提供 `Run`、`Stop`、`Rerun` 和
-`Ready`、`Compiling`、`Running`、`Current`、`Stale`、`Failed` 六种可见状态。
+为可编辑的 `Stimulus`，下方为只读的 `Actual`。工具栏用同一个按钮运行或重跑当前场景，
+运行期间可用 `Stop` 取消。界面显示 `Ready`、`Compiling`、`Running`、`Current`、`Stale`、`Failed` 六种状态。
 
 结果工程的 `waveSimulation.session` 扩展使用
 `wave-workbench.simulation-session/v1`。它保存重跑所需的 Manifest、Stimulus、工作区、
 产物目录、构建缓存目录、结果工程及显式工具参数；进程环境不写入工程，加载时重新从当前进程获取。
-图形激励发生变化后状态转为 `Stale`，Run/Rerun 将当前内存场景直接导出并运行，成功后
+图形激励发生变化后状态转为 `Stale`，点击工具栏的运行按钮会直接导出并运行当前内存场景，成功后
 直接刷新 Actual 波形；取消、失败或 superseded 均不会用旧结果覆盖当前场景。仅激励变化时
 复用已验证模型；RTL 或编译契约变化时自动重新构建。

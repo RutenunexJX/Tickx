@@ -233,13 +233,17 @@ int main(int argc, char** argv)
                       && onToolbar(workspace->findChild<QAction*>(
                           QStringLiteral("RunSimulationChecksAction"))),
                   "primary simulation actions remain directly visible");
-            check(!onToolbar(workspace->findChild<QAction*>(
-                      QStringLiteral("RerunSimulationAction")))
-                      && !onToolbar(workspace->findChild<QAction*>(
-                          QStringLiteral("CreateSimulationScenarioAction")))
-                      && !onToolbar(workspace->findChild<QAction*>(
-                          QStringLiteral("SimulationSourceNavigationAction")))
-                      && moreButton->menu()->actions().size() >= 10,
+            const auto overflowActions = moreButton->menu()->actions();
+            check(!workspace->findChild<QAction*>(QStringLiteral("RerunSimulationAction"))
+                      && !overflowActions.contains(workspace->findChild<QAction*>(
+                          QStringLiteral("RunSimulationAction"))),
+                  "run and rerun share one primary action");
+            auto* createScenario = workspace->findChild<QAction*>(
+                QStringLiteral("CreateSimulationScenarioAction"));
+            auto* source = workspace->findChild<QAction*>(
+                QStringLiteral("SimulationSourceNavigationAction"));
+            check(!onToolbar(createScenario) && overflowActions.contains(createScenario)
+                      && !onToolbar(source) && overflowActions.contains(source),
                   "secondary simulation actions are confined to overflow");
         }
         check(resultSplitter && actualSplitter

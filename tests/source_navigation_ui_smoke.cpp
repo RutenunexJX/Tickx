@@ -174,16 +174,22 @@ int main(int argc, char* argv[])
         nullptr,
         std::nullopt,
         true);
-    window.resize(1'360, 820);
-    window.show();
-    application.processEvents();
     auto* run = window.findChild<QAction*>(
         QStringLiteral("RunSimulationAction"));
     auto* source = window.findChild<QAction*>(
         QStringLiteral("SimulationSourceNavigationAction"));
     auto* drivers = window.findChild<QToolButton*>(
         QStringLiteral("SimulationDriverNavigationButton"));
-    if (!run || !run->isEnabled() || !source || !drivers) return 9;
+    if (window.property("simulationResultState").toString() != QStringLiteral("ready")
+        || !run || !run->isEnabled() || run->text() != QStringLiteral("Run")
+        || !source || !drivers) return 9;
+
+    // The stimulus-only fixture has no initial trace for the result window to load.
+    window.resize(1'360, 820);
+    window.show();
+    application.processEvents();
+    if (window.property("simulationResultState").toString() != QStringLiteral("failed")
+        || !run->isEnabled() || run->text() != QStringLiteral("Rerun")) return 17;
 
     QEventLoop loop;
     QTimer watchdog;
@@ -202,7 +208,7 @@ int main(int argc, char* argv[])
     watchdog.start(10'000);
     loop.exec();
     application.processEvents();
-    if (!current) return 10;
+    if (!current || !run->isEnabled() || run->text() != QStringLiteral("Rerun")) return 10;
 
     if (!window.revealSourceObject(
             countSemanticId,

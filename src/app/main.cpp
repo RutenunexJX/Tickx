@@ -74,6 +74,31 @@
 #include <memory>
 #include <vector>
 
+namespace {
+
+bool inspectWaveformContextMenu(
+    wave::WaveCanvas* canvas,
+    const QPoint& position,
+    const std::function<bool(QMenu&)>& inspect)
+{
+    bool handled = false;
+    QObject popupLifetime;
+    QTimer::singleShot(0, &popupLifetime, [&] {
+        auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        if (!menu) return;
+        if (menu->objectName() == QStringLiteral("WaveformContextMenu")) {
+            handled = inspect(*menu);
+        }
+        if (menu->isVisible()) menu->close();
+    });
+    QContextMenuEvent context(
+        QContextMenuEvent::Mouse, position, canvas->viewport()->mapToGlobal(position));
+    QCoreApplication::sendEvent(canvas->viewport(), &context);
+    return handled;
+}
+
+} // namespace
+
 int main(int argc, char* argv[])
 {
     QApplication application(argc, argv);
@@ -10329,10 +10354,6 @@ int main(int argc, char* argv[])
                         ? menu->findChild<QMenu*>(
                               QStringLiteral("LaneGroupMenu"))
                         : nullptr;
-                    auto* unavailable = groupMenu
-                        ? groupMenu->findChild<QAction*>(
-                              QStringLiteral("NoLaneGroupsAction"))
-                        : nullptr;
                     auto* create = groupMenu
                         ? groupMenu->findChild<QAction*>(
                               QStringLiteral("CreateGroupWithLaneAction"))
@@ -10341,8 +10362,11 @@ int main(int argc, char* argv[])
                         || menu->objectName()
                             != QStringLiteral("LaneHeaderContextMenu")
                         || !groupMenu
-                        || !unavailable
-                        || unavailable->isEnabled()
+                        || groupMenu->actions().size() != 3
+                        || groupMenu->actions().first()->objectName()
+                            != QStringLiteral("RemoveLaneFromGroupAction")
+                        || !groupMenu->actions().at(1)->isSeparator()
+                        || groupMenu->actions().last() != create
                         || !create
                         || !create->isEnabled()) {
                         if (menu) menu->close();
@@ -13081,12 +13105,6 @@ int main(int argc, char* argv[])
                 QStringLiteral("PreviousSegmentAction"));
             auto* nextSegmentAction = window.findChild<QAction*>(
                 QStringLiteral("NextSegmentAction"));
-            auto* duplicateSelectedSegmentBeforeAction =
-                window.findChild<QAction*>(
-                    QStringLiteral("DuplicateSelectedSegmentBeforeAction"));
-            auto* duplicateSelectedSegmentAfterAction =
-                window.findChild<QAction*>(
-                    QStringLiteral("DuplicateSelectedSegmentAfterAction"));
             auto* moveSelectedSegmentEarlierAction =
                 window.findChild<QAction*>(
                     QStringLiteral("MoveSelectedSegmentEarlierAction"));
@@ -13142,8 +13160,8 @@ int main(int argc, char* argv[])
                 || !selectSegmentAtCursorAction
                 || !previousSegmentAction
                 || !nextSegmentAction
-                || !duplicateSelectedSegmentBeforeAction
-                || !duplicateSelectedSegmentAfterAction
+                || window.findChild<QAction*>(QStringLiteral("DuplicateSelectedSegmentBeforeAction"))
+                || window.findChild<QAction*>(QStringLiteral("DuplicateSelectedSegmentAfterAction"))
                 || !moveSelectedSegmentEarlierAction
                 || !moveSelectedSegmentLaterAction
                 || !expandSelectedSegmentStartAction
@@ -14853,67 +14871,21 @@ int main(int argc, char* argv[])
             redoAction->trigger();
             QCoreApplication::processEvents();
 
-            const auto chooseDuplicateAfter = [&application, canvas](
-                                                  const QPoint& position,
-                                                  const bool trigger) {
-                bool handled = false;
-                QTimer::singleShot(
-                    0,
-                    &application,
-                    [&application, &handled, trigger] {
-                        auto* menu = qobject_cast<QMenu*>(
-                            QApplication::activePopupWidget());
-                        QAction* duplicate = nullptr;
-                        if (menu
-                            && menu->objectName()
-                                == QStringLiteral("WaveformContextMenu")) {
-                            duplicate = menu->findChild<QAction*>(
-                                QStringLiteral("DuplicateSegmentAfterAction"));
-                            if (!duplicate) {
-                                for (auto* action : menu->actions()) {
-                                    if (action
-                                        && action->objectName()
-                                            == QStringLiteral(
-                                                "DuplicateSegmentAfterAction")) {
-                                        duplicate = action;
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                        if (!menu || !duplicate) {
-                            if (menu) menu->close();
-                            return;
-                        }
-                        if (!trigger) {
-                            handled =
-                                !duplicate->isEnabled()
-                                && duplicate->text().contains(
-                                    QStringLiteral("unavailable"))
-                                && duplicate->toolTip().contains(
-                                    QStringLiteral("exceeds End"));
-                            menu->close();
-                            return;
-                        }
-                        menu->setActiveAction(duplicate);
-                        handled = true;
-                        QKeyEvent enter(
-                            QEvent::KeyPress,
-                            Qt::Key_Return,
-                            Qt::NoModifier);
-                        QCoreApplication::sendEvent(menu, &enter);
-                    });
-                QContextMenuEvent context(
-                    QContextMenuEvent::Mouse,
-                    position,
-                    canvas->viewport()->mapToGlobal(position));
-                QCoreApplication::sendEvent(canvas->viewport(), &context);
-                QCoreApplication::processEvents();
-                return handled;
+            const auto duplicateBeforeName = QStringLiteral("DuplicateSegmentBeforeAction");
+            const auto duplicateAfterName = QStringLiteral("DuplicateSegmentAfterAction");
+            const auto chooseDuplicate = [canvas](const QPoint& position, const QString& name) {
+                return inspectWaveformContextMenu(canvas, position, [&](QMenu& menu) {
+                    auto* action = menu.findChild<QAction*>(name);
+                    if (!action || !action->isEnabled()) return false;
+                    menu.setActiveAction(action);
+                    QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+                    QCoreApplication::sendEvent(&menu, &enter);
+                    return true;
+                });
             };
             const auto beforeAdjacentDuplicate =
                 window.project().scenarios.front();
-            if (!chooseDuplicateAfter(copySourcePoint, true)) {
+            if (!chooseDuplicate(copySourcePoint, duplicateAfterName)) {
                 fail(QStringLiteral("Bus context menu did not expose duplicate-after"));
                 return;
             }
@@ -14996,8 +14968,6 @@ int main(int argc, char* argv[])
                     QString::fromStdString(quickBus.name))
                 || !canvas->editTargetToolTip().contains(
                     QStringLiteral("Edit > Segment"))
-                || !duplicateSelectedSegmentBeforeAction->isEnabled()
-                || !duplicateSelectedSegmentAfterAction->isEnabled()
                 || presetPalette->isVisible()) {
                 qCritical().noquote()
                     << "Exact Beat selection diagnostics"
@@ -15034,8 +15004,6 @@ int main(int argc, char* argv[])
                     QStringLiteral("Target: Segment ·"))
                 || !canvas->editTargetToolTip().contains(
                     QStringLiteral("Edit > Segment"))
-                || !duplicateSelectedSegmentBeforeAction->isEnabled()
-                || !duplicateSelectedSegmentAfterAction->isEnabled()
                 || presetPalette->isVisible()) {
                 fail(QStringLiteral(
                     "F6 did not preserve the explicit Segment target"));
@@ -15261,7 +15229,10 @@ int main(int argc, char* argv[])
             const auto sourceSegmentCursor = canvas->cursorTick();
             const auto beforePreviousDuplicate =
                 window.project().scenarios.front();
-            duplicateSelectedSegmentBeforeAction->trigger();
+            if (!chooseDuplicate(copySourcePoint, duplicateBeforeName)) {
+                fail(QStringLiteral("Bus context menu did not expose duplicate-before"));
+                return;
+            }
             QCoreApplication::processEvents();
             const auto afterPreviousDuplicate =
                 window.project().scenarios.front();
@@ -15286,7 +15257,7 @@ int main(int argc, char* argv[])
                 || !window.statusBar()->currentMessage().contains(
                     QStringLiteral("duplicated before"))) {
                 fail(QStringLiteral(
-                    "Edit > Segment did not duplicate the Segment before"));
+                    "Bus context menu did not duplicate the Segment before"));
                 return;
             }
             undoAction->trigger();
@@ -15332,43 +15303,13 @@ int main(int argc, char* argv[])
                 return;
             }
 
-            bool duplicateDirectionsVisible = false;
-            QTimer::singleShot(
-                0,
-                &application,
-                [&duplicateDirectionsVisible] {
-                    auto* menu = qobject_cast<QMenu*>(
-                        QApplication::activePopupWidget());
-                    auto hasBefore = false;
-                    auto hasAfter = false;
-                    if (menu
-                        && menu->objectName()
-                            == QStringLiteral("WaveformContextMenu")) {
-                        for (auto* action : menu->actions()) {
-                            if (!action) continue;
-                            hasBefore = hasBefore
-                                || action->objectName()
-                                    == QStringLiteral(
-                                        "DuplicateSegmentBeforeAction");
-                            hasAfter = hasAfter
-                                || action->objectName()
-                                    == QStringLiteral(
-                                        "DuplicateSegmentAfterAction");
-                        }
-                    }
-                    duplicateDirectionsVisible = hasBefore && hasAfter;
-                    if (menu) menu->close();
-                });
-            QContextMenuEvent duplicateDirectionsContext(
-                QContextMenuEvent::Mouse,
-                copySourcePoint,
-                canvas->viewport()->mapToGlobal(copySourcePoint));
-            QCoreApplication::sendEvent(
-                canvas->viewport(),
-                &duplicateDirectionsContext);
-            QCoreApplication::processEvents();
-            if (!duplicateDirectionsVisible) {
-                fail(QStringLiteral("Segment context menu does not expose both duplicate directions"));
+            const auto duplicateDirectionsEnabled = inspectWaveformContextMenu(canvas, copySourcePoint, [&](QMenu& menu) {
+                auto* before = menu.findChild<QAction*>(duplicateBeforeName);
+                auto* after = menu.findChild<QAction*>(duplicateAfterName);
+                return before && before->isEnabled() && after && after->isEnabled();
+            });
+            if (!duplicateDirectionsEnabled) {
+                fail(QStringLiteral("Segment context menu did not enable both duplicate directions"));
                 return;
             }
 
@@ -16049,7 +15990,13 @@ int main(int argc, char* argv[])
             const auto beforeBoundaryDuplicate =
                 window.project().scenarios.front();
             const auto undoTextBeforeBoundary = undoAction->text();
-            if (!chooseDuplicateAfter(finalBeatPoint, false)
+            const auto boundaryDisabled = inspectWaveformContextMenu(canvas, finalBeatPoint, [&](QMenu& menu) {
+                auto* action = menu.findChild<QAction*>(duplicateAfterName);
+                return action && !action->isEnabled()
+                    && action->text().contains(QStringLiteral("unavailable"))
+                    && action->toolTip().contains(QStringLiteral("exceeds End"));
+            });
+            if (!boundaryDisabled
                 || window.project().scenarios.front() != beforeBoundaryDuplicate
                 || undoAction->text() != undoTextBeforeBoundary) {
                 fail(QStringLiteral("Boundary duplicate was not disabled with an exact reason"));
@@ -25093,14 +25040,6 @@ int main(int argc, char* argv[])
                 auto* segmentMenuRedoAction =
                     window.findChild<QAction*>(
                         QStringLiteral("RedoAction"));
-                auto* duplicateSelectedSegmentBeforeAction =
-                    window.findChild<QAction*>(
-                        QStringLiteral(
-                            "DuplicateSelectedSegmentBeforeAction"));
-                auto* duplicateSelectedSegmentAfterAction =
-                    window.findChild<QAction*>(
-                        QStringLiteral(
-                            "DuplicateSelectedSegmentAfterAction"));
                 auto* moveSelectedSegmentEarlierAction =
                     window.findChild<QAction*>(
                         QStringLiteral(
@@ -25128,8 +25067,6 @@ int main(int argc, char* argv[])
                 if (!segmentMenu
                     || !segmentMenuUndoAction
                     || !segmentMenuRedoAction
-                    || !duplicateSelectedSegmentBeforeAction
-                    || !duplicateSelectedSegmentAfterAction
                     || !moveSelectedSegmentEarlierAction
                     || !moveSelectedSegmentLaterAction
                     || !expandSelectedSegmentStartAction
@@ -25147,16 +25084,8 @@ int main(int argc, char* argv[])
                     wave::WaveCanvas::SegmentAction;
                 const std::array<
                     std::pair<SegmentAction, QAction*>,
-                    8>
+                    6>
                     preciseSegmentActions{{
-                        {
-                            SegmentAction::DuplicateBefore,
-                            duplicateSelectedSegmentBeforeAction,
-                        },
-                        {
-                            SegmentAction::DuplicateAfter,
-                            duplicateSelectedSegmentAfterAction,
-                        },
                         {
                             SegmentAction::MoveEarlier,
                             moveSelectedSegmentEarlierAction,
@@ -25182,99 +25111,66 @@ int main(int argc, char* argv[])
                             trimSelectedSegmentEndAction,
                         },
                     }};
-                auto riskSegmentAction =
-                    preciseSegmentActions.end();
-                wave::WaveCanvas::SegmentActionState
-                    riskSegmentActionState;
-                for (auto candidate =
-                         preciseSegmentActions.begin();
-                     candidate != preciseSegmentActions.end();
-                     ++candidate) {
-                    const auto state =
-                        canvas->selectedSegmentActionState(
-                            candidate->first);
-                    if (state.valid
-                        && state.modelChanges
-                        && state.relationRemovalCount == 1) {
-                        riskSegmentAction = candidate;
-                        riskSegmentActionState = state;
+                const auto beforeRiskSegmentAction = scenario;
+                QStringList riskMenuSummaries;
+                const auto previewRisk = [&](QAction& action, SegmentAction operation) {
+                    const auto state = canvas->selectedSegmentActionState(operation);
+                    action.hover();
+                    QCoreApplication::processEvents();
+                    riskMenuSummaries = canvas->waveEditSegmentRelationRemovalSummaries();
+                    if (scenario != beforeRiskSegmentAction || !state.valid || !state.modelChanges
+                        || state.relationRemovalCount != 1 || !action.isEnabled()
+                        || !action.text().contains(QStringLiteral("⚠1"))
+                        || !action.toolTip().contains(QStringLiteral("temporary Segment Copy risk relation"))
+                        || canvas->waveEditSegmentPreviewRange() != std::optional{std::pair{state.start, state.end}}
+                        || !canvas->waveEditSegmentChangesModel() || canvas->waveEditSegmentRelationRemovalCount() != 1
+                        || riskMenuSummaries.size() != 1
+                        || !window.statusBar()->currentMessage().contains(riskMenuSummaries.front())) {
+                        qCritical().noquote() << "Precise Segment menu hover did not expose its exact Relation risk"
+                            << action.text() << action.toolTip() << window.statusBar()->currentMessage();
+                        return false;
+                    }
+                    if (waveEditScreenshotPath.isEmpty()) return true;
+                    auto path = waveEditScreenshotPath;
+                    const auto suffix = path.lastIndexOf(QLatin1Char('.'));
+                    if (suffix >= 0) {
+                        path.insert(suffix, QStringLiteral("-segment-menu-relation-warning"));
+                    } else {
+                        path.append(QStringLiteral("-segment-menu-relation-warning.png"));
+                    }
+                    return window.grab().save(path);
+                };
+                const auto hasRisk = [&](SegmentAction operation) {
+                    const auto state = canvas->selectedSegmentActionState(operation);
+                    return state.valid && state.modelChanges && state.relationRemovalCount == 1;
+                };
+                bool riskActionChosen = false;
+                if (hasRisk(SegmentAction::DuplicateBefore) || hasRisk(SegmentAction::DuplicateAfter)) {
+                    riskActionChosen = inspectWaveformContextMenu(canvas, riskSourcePoint, [&](QMenu& menu) {
+                        const bool before = hasRisk(SegmentAction::DuplicateBefore);
+                        const auto operation = before ? SegmentAction::DuplicateBefore : SegmentAction::DuplicateAfter;
+                        auto* action = menu.findChild<QAction*>(before
+                            ? QStringLiteral("DuplicateSegmentBeforeAction") : QStringLiteral("DuplicateSegmentAfterAction"));
+                        if (!action || !previewRisk(*action, operation)) return false;
+                        menu.setActiveAction(action);
+                        QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+                        QCoreApplication::sendEvent(&menu, &enter);
+                        return true;
+                    });
+                } else {
+                    for (const auto& [operation, action] : preciseSegmentActions) {
+                        if (!hasRisk(operation)) continue;
+                        riskActionChosen = previewRisk(*action, operation);
+                        if (riskActionChosen) action->trigger();
                         break;
                     }
                 }
-                if (riskSegmentAction
-                    == preciseSegmentActions.end()) {
-                    qCritical().noquote()
-                        << "No precise Segment menu action exposed the existing Relation risk";
+                if (!riskActionChosen) {
+                    qCritical().noquote() << "No Segment menu action showed and applied the existing Relation risk";
                     window.hide();
                     application.exit(4);
                     return;
                 }
-                const auto beforeRiskSegmentAction =
-                    scenario;
-                riskSegmentAction->second->hover();
-                QCoreApplication::processEvents();
-                const auto riskMenuSummaries =
-                    canvas
-                        ->waveEditSegmentRelationRemovalSummaries();
-                if (scenario != beforeRiskSegmentAction
-                    || !riskSegmentAction->second->isEnabled()
-                    || !riskSegmentAction->second->text().contains(
-                        QStringLiteral("⚠1"))
-                    || !riskSegmentAction->second->toolTip()
-                            .contains(QStringLiteral(
-                                "temporary Segment Copy risk relation"))
-                    || canvas->waveEditSegmentPreviewRange()
-                        != std::optional<
-                            std::pair<wave::Tick, wave::Tick>>{
-                            std::pair{
-                                riskSegmentActionState.start,
-                                riskSegmentActionState.end}}
-                    || !canvas->waveEditSegmentChangesModel()
-                    || canvas
-                            ->waveEditSegmentRelationRemovalCount()
-                        != 1
-                    || riskMenuSummaries.size() != 1
-                    || !window.statusBar()
-                            ->currentMessage()
-                            .contains(riskMenuSummaries.front())) {
-                    qCritical().noquote()
-                        << "Precise Segment menu hover did not expose its exact Relation risk"
-                        << "action"
-                        << riskSegmentAction->second->text()
-                        << "tooltip"
-                        << riskSegmentAction->second->toolTip()
-                        << "status"
-                        << window.statusBar()->currentMessage();
-                    window.hide();
-                    application.exit(4);
-                    return;
-                }
-                if (!waveEditScreenshotPath.isEmpty()) {
-                    auto segmentMenuRiskPath =
-                        waveEditScreenshotPath;
-                    const auto suffix =
-                        segmentMenuRiskPath.lastIndexOf(
-                            QLatin1Char('.'));
-                    if (suffix >= 0) {
-                        segmentMenuRiskPath.insert(
-                            suffix,
-                            QStringLiteral(
-                                "-segment-menu-relation-warning"));
-                    } else {
-                        segmentMenuRiskPath.append(
-                            QStringLiteral(
-                                "-segment-menu-relation-warning.png"));
-                    }
-                    if (!window.grab().save(
-                            segmentMenuRiskPath)) {
-                        qCritical().noquote()
-                            << "Cannot save precise Segment menu risk screenshot";
-                        window.hide();
-                        application.exit(3);
-                        return;
-                    }
-                }
-                riskSegmentAction->second->trigger();
                 QCoreApplication::processEvents();
                 const auto riskMenuCommitMessage =
                     window.statusBar()->currentMessage();
@@ -25504,10 +25400,6 @@ int main(int argc, char* argv[])
                     noChangeUsesBefore
                     ? SegmentAction::DuplicateBefore
                     : SegmentAction::DuplicateAfter;
-                auto* noChangeMenuAction =
-                    noChangeUsesBefore
-                    ? duplicateSelectedSegmentBeforeAction
-                    : duplicateSelectedSegmentAfterAction;
                 const auto noChangeTargetStart =
                     noChangeUsesBefore
                     ? noChangeSourceStart - noChangeWidth
@@ -25572,69 +25464,45 @@ int main(int argc, char* argv[])
                             : left.start < right.start;
                     });
                 canvas->refreshModel();
-                noChangeMenuAction->hover();
-                QCoreApplication::processEvents();
-                const auto noChangeMenuState =
-                    canvas->selectedSegmentActionState(
-                        noChangeAction);
-                if (!noChangeMenuState.valid
-                    || noChangeMenuState.modelChanges
-                    || noChangeMenuState
-                           .relationRemovalCount
-                        != 0
-                    || noChangeMenuAction->isEnabled()
-                    || !noChangeMenuAction->text().contains(
-                        QStringLiteral("no change"))
-                    || noChangeMenuAction->toolTip()
-                        != noChangeMenuState.summary
-                    || canvas->waveEditSegmentChangesModel()
-                    || !window.statusBar()
-                            ->currentMessage()
-                            .contains(QStringLiteral(
-                                "no command will run"))) {
+                const QPoint menuSourcePoint(
+                    xAtTick(noChangeSourceStart + noChangeWidth / 2), dataY);
+                bool screenshotSaved = true;
+                const bool noChangeDisabled = inspectWaveformContextMenu(canvas, menuSourcePoint, [&](QMenu& menu) {
+                    auto* action = menu.findChild<QAction*>(noChangeUsesBefore
+                        ? QStringLiteral("DuplicateSegmentBeforeAction")
+                        : QStringLiteral("DuplicateSegmentAfterAction"));
+                    if (!action) return false;
+                    action->hover();
+                    QCoreApplication::processEvents();
+                    const auto state = canvas->selectedSegmentActionState(noChangeAction);
+                    if (!waveEditScreenshotPath.isEmpty()) {
+                        auto path = waveEditScreenshotPath;
+                        const auto suffix = path.lastIndexOf(QLatin1Char('.'));
+                        if (suffix >= 0) {
+                            path.insert(suffix, QStringLiteral("-segment-menu-no-effect-preflight"));
+                        } else {
+                            path.append(QStringLiteral("-segment-menu-no-effect-preflight.png"));
+                        }
+                        screenshotSaved = menu.grab().save(path);
+                    }
+                    return state.valid && !state.modelChanges && state.relationRemovalCount == 0
+                        && !action->isEnabled() && action->text().contains(QStringLiteral("no change"))
+                        && action->toolTip() == state.summary && action->statusTip() == state.summary
+                        && !canvas->waveEditSegmentChangesModel()
+                        && window.statusBar()->currentMessage().contains(QStringLiteral("no command will run"));
+                });
+                if (!noChangeDisabled) {
                     qCritical().noquote()
-                        << "No-change precise Segment action was not disabled before execution"
-                        << "action"
-                        << noChangeMenuAction->text()
-                        << "tooltip"
-                        << noChangeMenuAction->toolTip()
-                        << "status"
-                        << window.statusBar()->currentMessage();
+                        << "No-change Segment copy was not disabled in the waveform context menu";
                     window.hide();
                     application.exit(4);
                     return;
                 }
-                if (!waveEditScreenshotPath.isEmpty()) {
-                    segmentMenu->popup(
-                        window.mapToGlobal(
-                            QPoint(120, 80)));
-                    QCoreApplication::processEvents();
-                    auto segmentMenuNoChangePath =
-                        waveEditScreenshotPath;
-                    const auto suffix =
-                        segmentMenuNoChangePath
-                            .lastIndexOf(QLatin1Char('.'));
-                    if (suffix >= 0) {
-                        segmentMenuNoChangePath.insert(
-                            suffix,
-                            QStringLiteral(
-                                "-segment-menu-no-effect-preflight"));
-                    } else {
-                        segmentMenuNoChangePath.append(
-                            QStringLiteral(
-                                "-segment-menu-no-effect-preflight.png"));
-                    }
-                    if (!segmentMenu->grab().save(
-                            segmentMenuNoChangePath)) {
-                        qCritical().noquote()
-                            << "Cannot save no-change precise Segment menu screenshot";
-                        segmentMenu->hide();
-                        window.hide();
-                        application.exit(3);
-                        return;
-                    }
-                    segmentMenu->hide();
-                    QCoreApplication::processEvents();
+                if (!screenshotSaved) {
+                    qCritical().noquote() << "Cannot save no-change Segment context menu screenshot";
+                    window.hide();
+                    application.exit(3);
+                    return;
                 }
                 const auto noChangeFixture =
                     scenario;
@@ -34267,8 +34135,8 @@ int main(int argc, char* argv[])
                     QStringLiteral("RunSimulationAction"));
                 auto* stop = window.findChild<QAction*>(
                     QStringLiteral("StopSimulationAction"));
-                auto* rerun = window.findChild<QAction*>(
-                    QStringLiteral("RerunSimulationAction"));
+                auto* runAll = window.findChild<QAction*>(
+                    QStringLiteral("RunAllSimulationScenariosAction"));
                 auto* createScenario = window.findChild<QAction*>(
                     QStringLiteral("CreateSimulationScenarioAction"));
                 auto* renameScenario = window.findChild<QAction*>(
@@ -34281,12 +34149,13 @@ int main(int argc, char* argv[])
                     QStringLiteral("SimulationStimulusPanel"));
                 auto* actual = window.findChild<QWidget*>(
                     QStringLiteral("SimulationActualPanel"));
-                if (!run || !stop || !rerun
+                if (!run || !stop || !runAll
                     || !createScenario || !renameScenario || !deleteScenario
                     || !splitter || !stimulus || !actual
                     || window.property("simulationResultState").toString()
                         != QStringLiteral("current")
-                    || run->isEnabled() || stop->isEnabled() || !rerun->isEnabled()
+                    || !run->isEnabled() || run->text() != QStringLiteral("Rerun")
+                    || !runAll->isEnabled() || stop->isEnabled()
                     || !createScenario->isEnabled()
                     || renameScenario->isEnabled()
                     || deleteScenario->isEnabled()
@@ -34310,9 +34179,17 @@ int main(int argc, char* argv[])
                      simulationStopSmoke,
                      observed,
                      stopIssued,
+                     run,
+                     runAll,
                      stop,
                      watchdog](const QString& state) {
                         observed->push_back(state);
+                        if ((state == QStringLiteral("compiling") || state == QStringLiteral("running"))
+                            && (run->isEnabled() || runAll->isEnabled())) {
+                            qCritical() << "A second simulation can start during an active run";
+                            application.exit(6);
+                            return;
+                        }
                         if (simulationStopSmoke
                             && state == QStringLiteral("running")
                             && !*stopIssued) {
@@ -34329,7 +34206,9 @@ int main(int argc, char* argv[])
                         const auto sessionValid = result.ok()
                             && wave::simulationSessionFromProject(*result.project).ok()
                             && result.project->importedTraces.size() == 1;
-                        if (!hasStages || !stopValid || !sessionValid) {
+                        if (!hasStages || !stopValid || !sessionValid
+                            || !run->isEnabled() || run->text() != QStringLiteral("Rerun")
+                            || !runAll->isEnabled()) {
                             qCritical().noquote()
                                 << "Simulation controls lost state, cancellation, or result persistence";
                             application.exit(6);
@@ -34347,7 +34226,8 @@ int main(int argc, char* argv[])
                             Qt::DirectConnection)
                         || window.property("simulationResultState").toString()
                             != QStringLiteral("stale")
-                        || !run->isEnabled() || !rerun->isEnabled()
+                        || !run->isEnabled() || run->text() != QStringLiteral("Rerun")
+                        || !runAll->isEnabled()
                         || stop->isEnabled()) {
                         qCritical().noquote()
                             << "Graphical stimulus edit did not invalidate the result";
@@ -34355,7 +34235,7 @@ int main(int argc, char* argv[])
                         return;
                     }
                 }
-                rerun->trigger();
+                run->trigger();
                 if (window.property("simulationResultState").toString()
                         != QStringLiteral("compiling")
                     || !stop->isEnabled()) {

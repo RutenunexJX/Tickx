@@ -100,7 +100,7 @@ Current interaction guide. The following is usage documentation, not an iteratio
   可见 Beat 或 Segment 目标为该信号的隐式值。右键波形可设置常用值、插入一拍 Pulse、编辑
   完整 Segment 或清除 Segment。Bus/Enum 已有 Segment 还可右键选择 `Duplicate segment before`
   或 `Duplicate segment after`，将完整值和语义元数据一步复制到相邻等宽区间。Edit > Segment
-  同时提供明确命名的前后复制、前后移动及四种边界扩展/收缩命令；目标越过时间轴首尾时只说明
+  提供前后移动及四种边界扩展/收缩命令；目标越过时间轴首尾时只说明
   原因，不增加 Undo。仅选中 Segment 时，`Ctrl+D` 仍复制整条当前信号；建立显式时间范围后，
   `Ctrl+D` 优先重复该范围，快捷键含义始终跟随画布上可见的编辑目标。
   清除后状态栏显示信号、时间范围、隐式结果和 `Ctrl+Z` 提示；

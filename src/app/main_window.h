@@ -163,7 +163,6 @@ private slots:
     void finishFstSignalLoad();
     void runSimulation();
     void runAllSimulationScenarios();
-    void rerunSimulation();
     void stopSimulation();
     void runCompare();
     void revealCompareDifference(int row, int column);
@@ -508,8 +507,6 @@ private:
     QAction* selectSegmentAtCursorAction_{nullptr};
     QAction* previousSegmentAction_{nullptr};
     QAction* nextSegmentAction_{nullptr};
-    QAction* duplicateSegmentBeforeAction_{nullptr};
-    QAction* duplicateSegmentAfterAction_{nullptr};
     QAction* moveSegmentEarlierAction_{nullptr};
     QAction* moveSegmentLaterAction_{nullptr};
     QAction* expandSegmentStartAction_{nullptr};
@@ -524,7 +521,6 @@ private:
     QAction* runSimulationAction_{nullptr};
     QAction* runAllSimulationScenariosAction_{nullptr};
     QAction* stopSimulationAction_{nullptr};
-    QAction* rerunSimulationAction_{nullptr};
     QAction* runSimulationCompareAction_{nullptr};
     QAction* runSimulationChecksAction_{nullptr};
     QAction* simulationSourceAction_{nullptr};

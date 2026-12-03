@@ -1938,13 +1938,6 @@ MainWindow::MainWindow(Project project, QString projectFile, QWidget* parent,
             this,
             &MainWindow::stopSimulation);
         stopSimulationAction_->setObjectName(QStringLiteral("StopSimulationAction"));
-        rerunSimulationAction_ = new QAction(
-            ui::icon(ui::Icon::Refresh, this),
-            tr("Rerun"),
-            this);
-        connect(rerunSimulationAction_, &QAction::triggered,
-                this, &MainWindow::rerunSimulation);
-        rerunSimulationAction_->setObjectName(QStringLiteral("RerunSimulationAction"));
         runSimulationCompareAction_ = resultToolbar->addAction(
             ui::icon(ui::Icon::Compare, this),
             tr("Compare"),
@@ -2039,8 +2032,6 @@ MainWindow::MainWindow(Project project, QString projectFile, QWidget* parent,
         overflowButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         auto* overflowMenu = ui::menu(overflowButton);
         overflowMenu->setObjectName(QStringLiteral("SimulationMoreMenu"));
-        overflowMenu->addAction(rerunSimulationAction_);
-        overflowMenu->addSeparator();
         overflowMenu->addSection(tr("Scenario"));
         overflowMenu->addAction(createSimulationScenarioAction_);
         overflowMenu->addAction(renameSimulationScenarioAction_);
@@ -2742,21 +2733,23 @@ void MainWindow::updateSimulationControls(const QString& detail)
     }
 
     const auto actions = simulationStateMachine_.actions();
+    const bool canRun = actions.runEnabled || actions.rerunEnabled;
     if (runSimulationAction_) {
-        runSimulationAction_->setEnabled(actions.runEnabled);
-        runSimulationAction_->setToolTip(
-            actions.runEnabled ? tr("Run the current graphical stimulus")
-                               : simulationSessionError_);
+        runSimulationAction_->setEnabled(canRun);
+        runSimulationAction_->setText(actions.rerunEnabled ? tr("Rerun") : tr("Run"));
+        const auto tip = actions.rerunEnabled
+            ? tr("Run the current stimulus again")
+            : tr("Run the current graphical stimulus");
+        runSimulationAction_->setToolTip(canRun ? tip : simulationSessionError_);
     }
     if (runAllSimulationScenariosAction_) {
-        const auto batchEnabled = actions.runEnabled || actions.rerunEnabled;
         runAllSimulationScenariosAction_->setEnabled(
-            batchEnabled && !project_.scenarios.empty());
+            canRun && !project_.scenarios.empty());
         runAllSimulationScenariosAction_->setText(
             tr("Run all (%1)")
                 .arg(static_cast<qulonglong>(project_.scenarios.size())));
         runAllSimulationScenariosAction_->setToolTip(
-            batchEnabled
+            canRun
                 ? tr("Run every stored scenario sequentially")
                 : simulationSessionError_);
     }
@@ -2766,12 +2759,6 @@ void MainWindow::updateSimulationControls(const QString& detail)
         stopSimulationAction_->setToolTip(
             simulationStopRequested_ ? tr("Cancellation requested")
                                      : tr("Stop the active simulation"));
-    }
-    if (rerunSimulationAction_) {
-        rerunSimulationAction_->setEnabled(actions.rerunEnabled);
-        rerunSimulationAction_->setToolTip(
-            actions.rerunEnabled ? tr("Run the current stimulus again")
-                                 : simulationSessionError_);
     }
     if (runSimulationCompareAction_) {
         const auto ready = state == SimulationSessionState::Current
@@ -3311,11 +3298,6 @@ void MainWindow::revealSimulationBatchResult(const int row, const int)
         : result->diagnostic;
     updateSimulationControls(message);
     statusBar()->showMessage(message, 10'000);
-}
-
-void MainWindow::rerunSimulation()
-{
-    runSimulation();
 }
 
 void MainWindow::stopSimulation()
@@ -5151,14 +5133,6 @@ void MainWindow::updateSegmentActions()
             action->setStatusTip(state.summary);
         };
     configureSegmentAction(
-        duplicateSegmentBeforeAction_,
-        WaveCanvas::SegmentAction::DuplicateBefore,
-        tr("Duplicate Segment before"));
-    configureSegmentAction(
-        duplicateSegmentAfterAction_,
-        WaveCanvas::SegmentAction::DuplicateAfter,
-        tr("Duplicate Segment after"));
-    configureSegmentAction(
         moveSegmentEarlierAction_,
         WaveCanvas::SegmentAction::MoveEarlier,
         tr("Move Segment earlier"));
@@ -6316,11 +6290,9 @@ void MainWindow::showLaneContextMenu(
         setLanesGroupById(selectedLaneIds, {});
     });
 
-    auto visibleGroupCount = std::size_t{0};
+    groupMenu->addSeparator();
     for (const auto& candidate : scenario->lanes) {
         if (candidate.kind != LaneKind::Group || !candidate.visible) continue;
-        if (visibleGroupCount == 0) groupMenu->addSeparator();
-        ++visibleGroupCount;
         auto* assign = groupMenu->addAction(
             QString::fromStdString(candidate.name));
         assign->setObjectName(QStringLiteral("AssignLaneGroupAction"));
@@ -6353,16 +6325,9 @@ void MainWindow::showLaneContextMenu(
                 setLanesGroupById(selectedLaneIds, groupId);
             });
     }
-    if (visibleGroupCount == 0) {
+    if (!groupMenu->actions().last()->isSeparator()) {
         groupMenu->addSeparator();
-        auto* unavailable = groupMenu->addAction(
-            tr("No visible groups"));
-        unavailable->setObjectName(QStringLiteral("NoLaneGroupsAction"));
-        unavailable->setEnabled(false);
-        unavailable->setToolTip(
-            tr("Use Edit > Add group to create or restore a group"));
     }
-    groupMenu->addSeparator();
     auto* createGroup = groupMenu->addAction(
         batchSelection
             ? tr("New group with selected signals…")
@@ -9372,28 +9337,6 @@ void MainWindow::createActions()
     });
 
     segmentMenu_->addSeparator();
-    duplicateSegmentBeforeAction_ = segmentMenu_->addAction(
-        tr("Duplicate Segment before"));
-    duplicateSegmentBeforeAction_->setObjectName(
-        QStringLiteral("DuplicateSelectedSegmentBeforeAction"));
-    duplicateSegmentBeforeAction_->setToolTip(
-        tr("Copy the selected Bus or Enum Segment into the preceding interval"));
-    connect(duplicateSegmentBeforeAction_, &QAction::triggered, this, [this] {
-        if (!canvas_->commitPendingInlineEdits()) return;
-        static_cast<void>(canvas_->duplicateSelectedSegmentBefore());
-    });
-    duplicateSegmentAfterAction_ = segmentMenu_->addAction(
-        tr("Duplicate Segment after"));
-    duplicateSegmentAfterAction_->setObjectName(
-        QStringLiteral("DuplicateSelectedSegmentAfterAction"));
-    duplicateSegmentAfterAction_->setToolTip(
-        tr("Copy the selected Bus or Enum Segment into the following interval"));
-    connect(duplicateSegmentAfterAction_, &QAction::triggered, this, [this] {
-        if (!canvas_->commitPendingInlineEdits()) return;
-        static_cast<void>(canvas_->duplicateSelectedSegmentAfter());
-    });
-
-    segmentMenu_->addSeparator();
     moveSegmentEarlierAction_ = segmentMenu_->addAction(tr("Move Segment earlier"));
     moveSegmentEarlierAction_->setObjectName(
         QStringLiteral("MoveSelectedSegmentEarlierAction"));
@@ -9464,12 +9407,6 @@ void MainWindow::createActions()
             });
         };
     connectSegmentPreview(
-        duplicateSegmentBeforeAction_,
-        WaveCanvas::SegmentAction::DuplicateBefore);
-    connectSegmentPreview(
-        duplicateSegmentAfterAction_,
-        WaveCanvas::SegmentAction::DuplicateAfter);
-    connectSegmentPreview(
         moveSegmentEarlierAction_,
         WaveCanvas::SegmentAction::MoveEarlier);
     connectSegmentPreview(
@@ -9501,9 +9438,7 @@ void MainWindow::createActions()
         this,
         [this](QAction* hovered) {
             const auto previewsSegment =
-                hovered == duplicateSegmentBeforeAction_
-                || hovered == duplicateSegmentAfterAction_
-                || hovered == moveSegmentEarlierAction_
+                hovered == moveSegmentEarlierAction_
                 || hovered == moveSegmentLaterAction_
                 || hovered == expandSegmentStartAction_
                 || hovered == trimSegmentStartAction_
