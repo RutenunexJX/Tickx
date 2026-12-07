@@ -498,6 +498,19 @@ std::string mappingName(std::string text)
     return text;
 }
 
+std::string_view withoutPackedRange(std::string_view fullName)
+{
+    if (!fullName.ends_with(']')) return fullName;
+    const auto open = fullName.rfind('[');
+    if (open == std::string_view::npos) return fullName;
+    const auto range = fullName.substr(open + 1, fullName.size() - open - 2);
+    const auto colon = range.find(':');
+    std::int64_t bound;
+    if (colon == std::string_view::npos || !parseSigned(range.substr(0, colon), bound)
+        || !parseSigned(range.substr(colon + 1), bound)) return fullName;
+    return fullName.substr(0, open);
+}
+
 std::string explicitTraceName(const Lane& lane)
 {
     const auto found = lane.extensions.find("waveSimulation.traceName");
@@ -1018,21 +1031,39 @@ std::map<std::string, std::string> suggestSignalMapping(
         Match reference;
         Match fullName;
     };
+    struct ExactPaths {
+        Match literal;
+        Match vector;
+        const Match& preferred() const { return literal.first ? literal : vector; }
+    };
+    struct Request {
+        const Lane* lane;
+        const ExactPaths* exact;
+        const Candidates* fallback;
+    };
+    std::map<std::string, ExactPaths, std::less<>> exactNames;
     std::map<std::string, Candidates, std::less<>> names;
-    std::vector<std::pair<const Lane*, Candidates*>> requested;
+    std::vector<Request> requested;
     for (const auto& lane : scenario.lanes) {
         if (lane.kind == LaneKind::Group) continue;
         const auto explicitName = explicitTraceName(lane);
-        auto& candidates = names[mappingName(explicitName.empty() ? lane.name : explicitName)];
-        requested.emplace_back(&lane, &candidates);
+        const auto& name = explicitName.empty() ? lane.name : explicitName;
+        requested.push_back({&lane, &exactNames[name], &names[mappingName(name)]});
     }
     if (requested.empty()) return {};
     for (const auto& signal : trace.traceSignals) {
+        const auto exact = exactNames.find(signal.fullName);
+        if (exact != exactNames.end()) exact->second.literal.add(signal);
+        const auto vectorPath = withoutPackedRange(signal.fullName);
+        if (vectorPath.size() < signal.fullName.size()) {
+            const auto bus = exactNames.find(vectorPath);
+            if (bus != exactNames.end()) bus->second.vector.add(signal);
+        }
         const auto it = names.find(mappingName(signal.reference));
         if (it != names.end()) it->second.reference.add(signal);
     }
-    if (std::any_of(names.begin(), names.end(), [](const auto& item) {
-            return !item.second.reference.unique();
+    if (std::any_of(requested.begin(), requested.end(), [](const Request& request) {
+            return !request.exact->preferred().first && !request.fallback->reference.unique();
         })) {
         for (const auto& signal : trace.traceSignals) {
             const auto fullName = mappingName(signal.fullName);
@@ -1047,7 +1078,11 @@ std::map<std::string, std::string> suggestSignalMapping(
         }
     }
     std::map<std::string, std::string> mapping;
-    for (const auto& [lane, candidates] : requested) {
+    for (const auto& [lane, exact, candidates] : requested) {
+        if (exact->preferred().first) {
+            if (const auto* match = exact->preferred().unique()) mapping.emplace(lane->id, match->id);
+            continue;
+        }
         const auto* match = candidates->reference.unique();
         if (!match) match = candidates->fullName.unique();
         if (match) mapping.emplace(lane->id, match->id);

@@ -10,7 +10,9 @@
 #include <QHBoxLayout>
 #include <QImage>
 #include <QKeyEvent>
+#include <QMouseEvent>
 #include <QPixmap>
+#include <QScrollBar>
 #include <QSet>
 #include <QSplitter>
 #include <QVBoxLayout>
@@ -202,5 +204,34 @@ int main(int argc, char** argv)
     if (!visuallyDistinct(darkCompactView, lightFullView)) {
         return 12;
     }
+    const QByteArray longPreview = R"JSON({
+      "contract":"wave-preview/v1","generation":22,"mode":"symbolic",
+      "timebase":{"unit":"fs","start":-3000000000000000,"end":5000000000000000},
+      "lanes":[{"id":"a","name":"a","kind":"bit","width":1,"provenance":"test","segments":[]}]
+    })JSON";
+    if (!view->replacePreviewPayload(longPreview)) return 14;
+    qint64 hovered = 0;
+    QObject::connect(view, &wave::WaveformView::cursorChanged, view,
+                     [&hovered](qint64 tick, const QString&, const QString&) { hovered = tick; });
+    const auto endsAreVisible = [&] {
+        auto hoverAt = [&](int x) {
+            const QPointF point(x, 50);
+            QMouseEvent move(QEvent::MouseMove, point, view->viewport()->mapToGlobal(point),
+                             Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(view->viewport(), &move);
+        };
+        hovered = 0;
+        for (int x = 0; x < view->viewport()->width() && hovered == 0; ++x) hoverAt(x);
+        const auto first = hovered;
+        hoverAt(view->viewport()->width() - 1);
+        return first == -3'000'000'000'000'000 && hovered == 5'000'000'000'000'000
+            && view->horizontalScrollBar()->maximum() == 0;
+    };
+    view->fitAll();
+    if (!endsAreVisible()) return 15;
+    view->zoomIn();
+    if (!view->horizontalScrollBar()->maximum()) return 16;
+    view->zoomOut();
+    if (!endsAreVisible()) return 17;
     return 0;
 }

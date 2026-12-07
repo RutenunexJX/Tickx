@@ -6,8 +6,14 @@
 #include "scenario_selection.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLockFile>
 #include <QSaveFile>
 #include <QTextStream>
 
@@ -54,6 +60,25 @@ bool writeAtomic(const QString& path, const std::string& content, QString& error
         return false;
     }
     return true;
+}
+
+enum class ReportOwner { Empty, Same, Other };
+
+ReportOwner reportOwner(const QString& prefix, const QString& projectId, const QString& scenarioId)
+{
+    bool occupied = false;
+    for (const auto* suffix : {".json", ".csv", ".html"}) {
+        const QFileInfo file(prefix + QLatin1String(suffix));
+        if (file.isSymLink() || (file.exists() && !file.isFile())) return ReportOwner::Other;
+        occupied |= file.exists();
+    }
+    if (!occupied) return ReportOwner::Empty;
+    QFile json(prefix + QStringLiteral(".json"));
+    if (!json.open(QIODevice::ReadOnly)) return ReportOwner::Other;
+    const auto owner = QJsonDocument::fromJson(json.readAll()).object();
+    return owner.value(QStringLiteral("projectId")).toString() == projectId
+        && owner.value(QStringLiteral("scenarioId")).toString() == scenarioId
+        ? ReportOwner::Same : ReportOwner::Other;
 }
 
 std::optional<wave::Tick> integerOption(const QString& value)
@@ -309,18 +334,38 @@ int main(int argc, char* argv[])
         QTextStream(stderr) << "Cannot create output directory.\n";
         return 2;
     }
-    const auto base = safeName(QString::fromStdString(scenario.name));
+    const QDir output(outputDirectory);
+    QLockFile lock(output.filePath(QStringLiteral(".tickx-compare.lock")));
+    if (!lock.tryLock(5'000)) {
+        QTextStream(stderr) << "Cannot lock the compare output directory.\n";
+        return 2;
+    }
+    const auto projectId = QString::fromStdString(project.id);
+    const auto scenarioId = QString::fromStdString(scenario.id);
+    const auto name = safeName(QString::fromStdString(scenario.name));
+    const auto identity = QJsonDocument(QJsonArray{projectId, scenarioId}).toJson(QJsonDocument::Compact);
+    const auto digest = QString::fromLatin1(QCryptographicHash::hash(identity, QCryptographicHash::Sha256).toHex());
+    const auto fallback = output.filePath(name.left(80) + QLatin1Char('.') + digest + QStringLiteral(".compare"));
+    auto prefix = output.filePath(name + QStringLiteral(".compare"));
+    const auto alternateOwner = reportOwner(fallback, projectId, scenarioId);
+    if (alternateOwner == ReportOwner::Same || reportOwner(prefix, projectId, scenarioId) == ReportOwner::Other) {
+        if (alternateOwner == ReportOwner::Other) {
+            QTextStream(stderr) << "Existing compare reports have another or unknown owner: " << fallback << '\n';
+            return 2;
+        }
+        prefix = fallback;
+    }
     QString error;
     if (!writeAtomic(
-            QDir(outputDirectory).filePath(base + QStringLiteral(".compare.json")),
+            prefix + QStringLiteral(".json"),
             wave::compareResultJson(result),
             error)
         || !writeAtomic(
-            QDir(outputDirectory).filePath(base + QStringLiteral(".compare.csv")),
+            prefix + QStringLiteral(".csv"),
             wave::compareResultCsv(result),
             error)
         || !writeAtomic(
-            QDir(outputDirectory).filePath(base + QStringLiteral(".compare.html")),
+            prefix + QStringLiteral(".html"),
             wave::compareResultHtml(result, project, scenario),
             error)) {
         QTextStream(stderr) << "Cannot write compare report: " << error << '\n';
@@ -330,6 +375,7 @@ int main(int argc, char* argv[])
         << "Compared " << scenario.name.c_str()
         << " (" << scenario.id.c_str() << ")"
         << ": " << result.differences.size() << " difference(s)"
-        << ", tolerated edges " << result.toleratedEdgeCount << '\n';
+        << ", tolerated edges " << result.toleratedEdgeCount << '\n'
+        << "Reports: " << prefix << ".json, " << prefix << ".csv, " << prefix << ".html\n";
     return failOnDifference && !result.matches() ? 3 : 0;
 }

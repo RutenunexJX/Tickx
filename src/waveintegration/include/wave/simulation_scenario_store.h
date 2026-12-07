@@ -42,10 +42,12 @@ struct SimulationScenarioStoreWriteResult {
 [[nodiscard]] SimulationScenarioStoreWriteResult saveSimulationScenario(
     const QString& directory,
     const ZeroSlackStimulusScenario& scenario,
-    bool isDefault);
+    bool isDefault,
+    const QString& loadedFilePath = {});
 [[nodiscard]] bool removeSimulationScenario(
     const QString& directory,
     const std::string& scenarioId,
-    QString* error = nullptr);
+    QString* error = nullptr,
+    const QString& loadedFilePath = {});
 
 } // namespace wave

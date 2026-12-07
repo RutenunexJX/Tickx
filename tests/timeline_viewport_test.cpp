@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <limits>
 
 namespace {
 int failures = 0;
@@ -37,6 +38,28 @@ int main()
     viewport.setPixelsPerTick(0.0);
     check(viewport.pixelsPerTick() > 0.0,
           "invalid scales are clamped to a usable value");
+
+    const auto minTick = std::numeric_limits<wave::Tick>::min();
+    const auto maxTick = std::numeric_limits<wave::Tick>::max();
+    for (const auto first : {minTick + 100, maxTick - 100}) {
+        wave::TimelineViewport fine(first, first + 64, 8.0, 230.0, 24.0);
+        for (wave::Tick offset = 0; offset <= 64; ++offset) {
+            const auto pixel = fine.pixelForTick(first + offset);
+            check(pixel == 206.0 + 8.0 * offset && fine.tickAtPixel(pixel) == first + offset,
+                  "adjacent ticks at a large signed origin must have distinct, reversible pixels");
+        }
+        check(fine.pixelForTick(first - 1) == 198.0 && fine.tickAtPixel(190.0) == first
+                  && fine.visibleEnd(900.0) == first + 64,
+              "out-of-domain positions clamp only in the inverse mapping");
+        check(wave::TimelineViewport::fittedPixelsPerTick(first, first + 64, 512) == 8.0,
+              "fit uses the integer distance between large timestamps");
+    }
+    wave::TimelineViewport crossing(-2, 2, 1.0);
+    check(crossing.tickAtPixel(0.5) == -2 && crossing.tickAtPixel(2.5) == 1,
+          "half ticks still round away from zero on both sides of the origin");
+    wave::TimelineViewport full(minTick, maxTick, 1.0);
+    check(full.tickAtPixel(0x1p63) == 0 && full.tickAtPixel(0x1p64) == maxTick,
+          "a full signed domain can cross zero and clamp without overflowing");
 
     std::cout << "timeline viewport failures: " << failures << '\n';
     return failures == 0 ? 0 : 1;

@@ -45,6 +45,12 @@ struct SimulationSourceQuery {
     std::string accessPath;
 };
 
+[[nodiscard]] std::vector<SimulationSourceBinding> simulationSourceBindingsForTraceSignal(
+    const Scenario& scenario,
+    const ImportedTrace& trace,
+    const TraceIndex& traceIndex,
+    std::string_view traceSignalId);
+
 [[nodiscard]] SimulationSourceBinding simulationSourceBindingForTraceSignal(
     const Scenario& scenario,
     const ImportedTrace& trace,

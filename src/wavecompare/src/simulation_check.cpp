@@ -80,14 +80,13 @@ std::optional<std::vector<Tick>> edgeTicks(
     const TraceSignal& signal,
     const SimulationCheckEdge edge,
     const Tick start,
-    const Tick end,
+    const Tick lastTick,
     std::string& error)
 {
     std::vector<Tick> result;
-    const auto [first, last] = signal.visibleRange(start, end, false);
+    const auto [first, last] = signal.visibleRange(start, lastTick, false);
     for (auto index = std::max<std::size_t>(1, first); index < last; ++index) {
         const auto& transition = signal.transitions[index];
-        if (transition.tick >= end) break;
         const auto matched = transitionMatchesEdge(
             lane,
             signal.transitions[index - 1].value,
@@ -248,21 +247,19 @@ SimulationCheckOutcome evaluateEdgeResponse(
         *source.signal,
         check.sourceEdge,
         check.start,
-        check.end,
+        check.end - 1,
         edgeError);
     if (!sourceTicks) {
         outcome.status = SimulationCheckStatus::Unavailable;
         outcome.message = edgeError;
         return outcome;
     }
-    Tick targetEnd = trace.endTick;
-    if (targetEnd < std::numeric_limits<Tick>::max()) ++targetEnd;
     const auto targetTicks = edgeTicks(
         *target.lane,
         *target.signal,
         check.targetEdge,
         trace.startTick,
-        targetEnd,
+        trace.endTick,
         edgeError);
     if (!targetTicks) {
         outcome.status = SimulationCheckStatus::Unavailable;
@@ -282,7 +279,7 @@ SimulationCheckOutcome evaluateEdgeResponse(
         Tick maximumTick = 0;
         if (!checkedAdd(sourceTick, check.minimumDelay, minimumTick)
             || !checkedAdd(sourceTick, check.maximumDelay, maximumTick)) {
-            outcome.status = SimulationCheckStatus::Failed;
+            outcome.status = SimulationCheckStatus::Unavailable;
             outcome.focusTick = sourceTick;
             outcome.message = "the response window exceeds the supported time range";
             return outcome;
@@ -293,11 +290,16 @@ SimulationCheckOutcome evaluateEdgeResponse(
         }
         if (targetIndex >= targetTicks->size()
             || targetTicks->at(targetIndex) > maximumTick) {
-            outcome.status = SimulationCheckStatus::Failed;
             outcome.focusTick = sourceTick;
             outcome.start = sourceTick;
             outcome.end = maximumTick;
-            outcome.message = "no matching target edge occurred within the response window";
+            if (maximumTick > trace.endTick) {
+                outcome.status = SimulationCheckStatus::Unavailable;
+                outcome.message = "the response window extends beyond the trace coverage";
+            } else {
+                outcome.status = SimulationCheckStatus::Failed;
+                outcome.message = "no matching target edge occurred within the response window";
+            }
             return outcome;
         }
         ++outcome.matchedEventCount;
@@ -317,6 +319,15 @@ void countStatus(SimulationCheckReport& report, const SimulationCheckStatus stat
     case SimulationCheckStatus::Failed: ++report.failedCount; break;
     case SimulationCheckStatus::Unavailable: ++report.unavailableCount; break;
     }
+}
+
+bool traceCoversCheck(const TraceIndex& trace, const SimulationCheckDefinition& check)
+{
+    if (check.kind == SimulationCheckKind::ValueAtTick) {
+        return trace.startTick <= check.tick && check.tick <= trace.endTick;
+    }
+    // Ranges are half-open on the integer timeline. The last VCD timestamp is sampled.
+    return trace.startTick <= check.start && check.start < check.end && check.end - 1 <= trace.endTick;
 }
 
 } // namespace
@@ -339,6 +350,12 @@ SimulationCheckReport evaluateSimulationChecks(
             outcome = baseOutcome(check);
             outcome.status = SimulationCheckStatus::Disabled;
             outcome.message = "check is disabled";
+        } else if (!traceCoversCheck(trace, check)) {
+            outcome = baseOutcome(check);
+            outcome.status = SimulationCheckStatus::Unavailable;
+            outcome.focusTick = outcome.start;
+            outcome.message = "requested ticks are outside trace coverage ["
+                + std::to_string(trace.startTick) + ", " + std::to_string(trace.endTick) + "]";
         } else {
             switch (check.kind) {
             case SimulationCheckKind::ValueAtTick:

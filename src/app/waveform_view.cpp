@@ -710,16 +710,18 @@ void WaveformView::clearPreview()
     emit previewChanged(0);
 }
 
+double WaveformView::fitScale() const noexcept
+{
+    const int width = std::max(1, viewport()->width() - data_->nameWidth - 12);
+    // Preview timestamps are JSON-safe integers and the validated span is positive.
+    const auto duration = data_->preview->end - data_->preview->start;
+    return std::min(1.0e9, static_cast<double>(width) / static_cast<double>(duration));
+}
+
 void WaveformView::fitAll()
 {
     if (!data_->preview) return;
-    const int width = std::max(1, viewport()->width() - data_->nameWidth - 12);
-    const long double duration = static_cast<long double>(data_->preview->end)
-        - static_cast<long double>(data_->preview->start);
-    data_->pixelsPerTick = std::clamp(
-        static_cast<double>(static_cast<long double>(width) / duration),
-        1.0e-9,
-        1.0e9);
+    data_->pixelsPerTick = fitScale();
     data_->fitMode = true;
     updateScrollBars();
     horizontalScrollBar()->setValue(0);
@@ -870,7 +872,7 @@ void WaveformView::setZoom(const double pixelsPerTick, const double anchorX)
 {
     if (!data_->preview) return;
     const qint64 anchorTick = xToTick(anchorX);
-    data_->pixelsPerTick = std::clamp(pixelsPerTick, 1.0e-9, 1.0e9);
+    data_->pixelsPerTick = std::clamp(pixelsPerTick, std::min(1.0e-9, fitScale()), 1.0e9);
     data_->fitMode = false;
     updateScrollBars();
     if (horizontalScrollBar()->maximum() > 0) {

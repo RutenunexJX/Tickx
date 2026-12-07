@@ -236,6 +236,7 @@ struct Project {
     std::vector<LinkedResource> linkedResources;
     JsonExtensions exportSettings;
     JsonExtensions extensions;
+    JsonExtensions timeBaseExtensions;
 
     [[nodiscard]] bool operator==(const Project&) const = default;
 };

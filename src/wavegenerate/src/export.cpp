@@ -1,21 +1,17 @@
 #include "wave/export.h"
 #include "wave/waveform_painter.h"
+#include "image_pair_transaction.h"
 
 #include <QBuffer>
 #include <QColor>
 #include <QCryptographicHash>
-#include <QDir>
-#include <QFile>
-#include <QFileInfo>
 #include <QFont>
 #include <QFontMetrics>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QLockFile>
 #include <QPainter>
 #include <QPolygonF>
-#include <QSaveFile>
 #include <QSvgGenerator>
 
 #include <algorithm>
@@ -349,33 +345,6 @@ private:
     SignalBackgroundStyle background_;
 };
 
-bool stageImage(QSaveFile& file, const QByteArray& data, QString* error)
-{
-    if (file.open(QIODevice::WriteOnly) && file.write(data) == data.size()) return true;
-    if (error) *error = QStringLiteral("Cannot write %1: %2").arg(file.fileName(), file.errorString());
-    return false;
-}
-
-QByteArray imageOwnerMark(const QByteArray& key, const QByteArray& pngHash)
-{
-    return "<!-- Tickx image pair " + key + ' ' + pngHash + " -->";
-}
-
-bool imagePairAvailable(const QDir& output, const QString& stem, const QByteArray& key)
-{
-    QFile svg(output.filePath(stem + ".svg"));
-    QFile png(output.filePath(stem + ".png"));
-    if (!svg.exists() && !png.exists()) return true;
-    if (!svg.open(QIODevice::ReadOnly)) return false;
-    // The marker follows the XML root and identifies both files in the committed pair.
-    if (!svg.seek(std::max<qint64>(0, svg.size() - 180))) return false;
-    const auto ending = svg.readAll().trimmed();
-    if (!png.exists()) return ending.contains("<!-- Tickx image pair " + key + ' ');
-    QCryptographicHash hash(QCryptographicHash::Sha256);
-    return png.open(QIODevice::ReadOnly) && hash.addData(&png)
-        && ending.endsWith(imageOwnerMark(key, hash.result().toHex()));
-}
-
 } // namespace
 
 std::string sanitizeIdentifier(const std::string_view source)
@@ -505,7 +474,8 @@ ArtifactBundleResult generateArtifactBundle(
     artifacts.scenarioKey = QCryptographicHash::hash(QJsonDocument(identity).toJson(QJsonDocument::Compact),
                                                      QCryptographicHash::Sha256).toHex();
     const auto pngHash = QCryptographicHash::hash(artifacts.png, QCryptographicHash::Sha256).toHex();
-    artifacts.svg += imageOwnerMark(artifacts.scenarioKey, pngHash) + '\n';
+    const auto svgBodyHash = QCryptographicHash::hash(artifacts.svg, QCryptographicHash::Sha256).toHex();
+    artifacts.svg += detail::imageOwnerMark(artifacts.scenarioKey, pngHash, svgBodyHash) + '\n';
     result.artifacts = std::move(artifacts);
     return result;
 }
@@ -516,67 +486,7 @@ bool writeArtifactBundleAtomic(
     const QString& baseName,
     QString* error)
 {
-    if (!QDir().mkpath(directory)) {
-        if (error) *error = QStringLiteral("Cannot create output directory: %1").arg(directory);
-        return false;
-    }
-    const QDir output(directory);
-    QLockFile lock(output.filePath(QStringLiteral(".%1.images.lock").arg(baseName)));
-    if (!lock.tryLock()) {
-        if (error) *error = QStringLiteral("Cannot lock the image output for %1").arg(baseName);
-        return false;
-    }
-    QString stem = baseName;
-    if (!artifacts.scenarioKey.isEmpty()) {
-        const auto alternate = baseName + "--" + QString::fromLatin1(artifacts.scenarioKey);
-        if (QFileInfo(output.filePath(stem + ".svg")).isDir() || QFileInfo(output.filePath(stem + ".png")).isDir()) {
-            if (error) *error = QStringLiteral("An image output path is a directory: %1").arg(stem);
-            return false;
-        }
-        if (QFileInfo::exists(output.filePath(alternate + ".svg"))
-            || QFileInfo::exists(output.filePath(alternate + ".png"))
-            || !imagePairAvailable(output, stem, artifacts.scenarioKey)) {
-            if (!imagePairAvailable(output, alternate, artifacts.scenarioKey)) {
-                if (error) *error = QStringLiteral("Existing images have a different origin. Choose another output directory.");
-                return false;
-            }
-            stem = alternate;
-        }
-    }
-    QSaveFile svg(output.filePath(stem + QStringLiteral(".svg")));
-    QSaveFile png(output.filePath(stem + QStringLiteral(".png")));
-    if (!stageImage(svg, artifacts.svg, error) || !stageImage(png, artifacts.png, error)) return false;
-    // A viewer can lock the PNG on Windows after both images have been staged.
-    QFile previous(svg.fileName());
-    const bool replacingSvg = previous.exists();
-    QByteArray previousSvg;
-    if (replacingSvg) {
-        if (!previous.open(QIODevice::ReadOnly)) {
-            if (error) *error = previous.errorString();
-            return false;
-        }
-        previousSvg = previous.readAll();
-        if (previous.error() != QFileDevice::NoError) {
-            if (error) *error = previous.errorString();
-            return false;
-        }
-        previous.close();
-    }
-    if (!svg.commit()) {
-        if (error) *error = QStringLiteral("Cannot replace %1: %2").arg(svg.fileName(), svg.errorString());
-        return false;
-    }
-    if (png.commit()) return true;
-
-    QSaveFile restore(svg.fileName());
-    const bool restored = replacingSvg
-        ? stageImage(restore, previousSvg, nullptr) && restore.commit()
-        : QFile::remove(svg.fileName());
-    if (error) {
-        *error = QStringLiteral("Cannot replace %1: %2").arg(png.fileName(), png.errorString());
-        if (!restored) *error += QStringLiteral("\nCould not restore %1").arg(svg.fileName());
-    }
-    return false;
+    return detail::writeImagePair(artifacts, directory, baseName, error);
 }
 
 } // namespace wave

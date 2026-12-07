@@ -8,10 +8,14 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTimer>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 #include <algorithm>
 #include <array>
 #include <utility>
+#include <vector>
 
 namespace wave {
 namespace {
@@ -483,10 +487,31 @@ struct ProcessRunner::Impl {
     Completion completion;
     std::optional<ProcessRunState> terminalOverride;
     bool active{false};
+#ifdef Q_OS_WIN
+    HANDLE job{nullptr};
+    PROCESS_INFORMATION* startingProcess{nullptr};
+    std::vector<HANDLE> stoppingProcesses;
+#endif
 
     Impl()
     {
         timeout.setSingleShot(true);
+#ifdef Q_OS_WIN
+        process.setCreateProcessArgumentsModifier([this](QProcess::CreateProcessArguments* args) {
+            // Enrol the tool before its first instruction can create another process.
+            args->flags |= CREATE_SUSPENDED;
+            startingProcess = args->processInformation;
+        });
+        QObject::connect(&process, &QProcess::started, [this] {
+            const auto* child = std::exchange(startingProcess, nullptr);
+            if (AssignProcessToJobObject(job, child->hProcess)
+                && ResumeThread(child->hThread) != DWORD(-1)) return;
+            const auto error = GetLastError();
+            terminalOverride = ProcessRunState::StartFailed;
+            result.errorMessage = QStringLiteral("Cannot start the managed process tree (Windows error %1).").arg(error);
+            process.kill();
+        });
+#endif
         QObject::connect(&timeout, &QTimer::timeout, [&] {
             if (!active) return;
             terminalOverride = ProcessRunState::TimedOut;
@@ -495,7 +520,7 @@ struct ProcessRunner::Impl {
             if (process.state() == QProcess::NotRunning) {
                 finish(*terminalOverride);
             } else {
-                process.kill();
+                stopProcessTree();
             }
         });
         QObject::connect(
@@ -553,12 +578,58 @@ struct ProcessRunner::Impl {
             result.standardErrorTruncated);
     }
 
+    void stopProcessTree()
+    {
+#ifdef Q_OS_WIN
+        if (job) {
+            // Job accounting can reach zero before the individual process handles are signalled.
+            std::vector<ULONG_PTR> buffer(32);
+            for (;;) {
+                auto* members = reinterpret_cast<JOBOBJECT_BASIC_PROCESS_ID_LIST*>(buffer.data());
+                if (QueryInformationJobObject(job, JobObjectBasicProcessIdList, members,
+                        static_cast<DWORD>(buffer.size() * sizeof(ULONG_PTR)), nullptr)) {
+                    for (DWORD i = 0; i < members->NumberOfProcessIdsInList; ++i) {
+                        const auto id = static_cast<DWORD>(members->ProcessIdList[i]);
+                        if (auto handle = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id)) {
+                            BOOL belongs = FALSE;
+                            if (IsProcessInJob(handle, job, &belongs) && belongs) stoppingProcesses.push_back(handle);
+                            else CloseHandle(handle);
+                        }
+                    }
+                    break;
+                }
+                if (GetLastError() != ERROR_MORE_DATA) break;
+                buffer.resize(std::max(buffer.size() * 2, std::size_t(members->NumberOfAssignedProcesses) + 2));
+            }
+            if (TerminateJobObject(job, 1)) return;
+        }
+#endif
+        process.kill();
+    }
+
     void finish(
         const ProcessRunState state,
         const QString& error = {})
     {
         if (!active) return;
         timeout.stop();
+#ifdef Q_OS_WIN
+        if (job && (state == ProcessRunState::Cancelled || state == ProcessRunState::TimedOut)) {
+            std::erase_if(stoppingProcesses, [](HANDLE handle) {
+                if (WaitForSingleObject(handle, 0) == WAIT_TIMEOUT) return false;
+                CloseHandle(handle);
+                return true;
+            });
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting{};
+            if (!stoppingProcesses.empty() || (QueryInformationJobObject(job, JobObjectBasicAccountingInformation,
+                    &accounting, sizeof(accounting), nullptr) && accounting.ActiveProcesses != 0)) {
+                QTimer::singleShot(10, &process, [this, state, error] { finish(state, error); });
+                return;
+            }
+        }
+        if (job) CloseHandle(std::exchange(job, nullptr));
+        startingProcess = nullptr;
+#endif
         captureStandardOutput();
         captureStandardError();
         result.state = state;
@@ -609,6 +680,17 @@ struct ProcessRunner::Impl {
             return true;
         }
 
+#ifdef Q_OS_WIN
+        job = CreateJobObjectW(nullptr, nullptr);
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if (!job || !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
+            const auto error = GetLastError();
+            finish(ProcessRunState::StartFailed,
+                QStringLiteral("Cannot create a managed process tree (Windows error %1).").arg(error));
+            return true;
+        }
+#endif
         process.setProgram(result.resolvedProgram);
         process.setArguments(request.arguments);
         process.setWorkingDirectory(request.workingDirectory);
@@ -621,17 +703,11 @@ struct ProcessRunner::Impl {
 
     bool cancel()
     {
-        if (!active) return false;
+        if (!active || terminalOverride) return false;
         terminalOverride = ProcessRunState::Cancelled;
         result.errorMessage = QStringLiteral("Process was cancelled.");
         timeout.stop();
-        if (process.state() == QProcess::NotRunning) {
-            QTimer::singleShot(0, &process, [&] {
-                if (active && terminalOverride) finish(*terminalOverride);
-            });
-        } else {
-            process.kill();
-        }
+        if (process.state() != QProcess::NotRunning) stopProcessTree();
         return true;
     }
 };
@@ -643,10 +719,14 @@ ProcessRunner::ProcessRunner()
 
 ProcessRunner::~ProcessRunner()
 {
-    if (impl_->active && impl_->process.state() != QProcess::NotRunning) {
-        impl_->process.disconnect();
-        impl_->process.kill();
+    impl_->process.disconnect();
+    if (impl_->process.state() != QProcess::NotRunning) {
+        impl_->stopProcessTree();
     }
+#ifdef Q_OS_WIN
+    if (impl_->job) CloseHandle(impl_->job);
+    for (const auto handle : impl_->stoppingProcesses) CloseHandle(handle);
+#endif
 }
 
 bool ProcessRunner::start(ProcessRunRequest request, Completion completion)

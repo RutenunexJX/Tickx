@@ -126,6 +126,50 @@ private slots:
         wave::ui::initialize();
         wave::ui::initializeApplicationTheme();
     }
+    void groupCollapseReceipts()
+    {
+        auto project = wave::makeDemonstrationProject();
+        auto& lanes = project.scenarios.front().lanes;
+        wave::Lane group;
+        group.kind = wave::LaneKind::Group;
+        group.id = "empty";
+        group.name = "Empty";
+        lanes.push_back(group);
+        group.id = "filled";
+        lanes.push_back(group);
+        wave::Lane member;
+        member.id = "member";
+        member.groupId = "filled";
+        lanes.push_back(member);
+        wave::MainWindow window(std::move(project));
+        auto* canvas = window.findChild<wave::WaveCanvas*>();
+        QVERIFY(canvas);
+        const QJsonObject filled{{"id", "filled"}, {"collapsed", true}};
+        const QJsonObject empty{{"id", "empty"}, {"collapsed", true}};
+        const auto rejected = window.executeSessionCommand("view",
+            {{"groups", QJsonArray{filled, empty}}, {"cursor", "20 ns"}});
+        QVERIFY(!rejected.value("ok").toBool());
+        QCOMPARE(rejected.value("error").toObject().value("code").toString(), "group-not-applicable");
+        QCOMPARE(rejected.value("groupsChanged").toInt(-1), 0);
+        QCOMPARE(rejected.value("groupResults").toArray().first().toObject().value("status").toString(), "not-applicable");
+        QVERIFY(!canvas->isGroupCollapsed("empty"));
+        QVERIFY(!canvas->isGroupCollapsed("filled"));
+        const auto apply = [&](const QJsonObject& change) {
+            return window.executeSessionCommand("view", {{"groups", QJsonArray{change}}});
+        };
+        const auto applied = apply(filled);
+        QVERIFY(applied.value("ok").toBool());
+        QCOMPARE(applied.value("groupsChanged").toInt(-1), 1);
+        QCOMPARE(applied.value("groupResults").toArray().first().toObject().value("status").toString(), "applied");
+        QVERIFY(canvas->isGroupCollapsed("filled"));
+        QVERIFY(!canvas->isLaneDisplayed("member"));
+        const auto repeated = apply(filled);
+        QCOMPARE(repeated.value("groupsChanged").toInt(-1), 0);
+        QCOMPARE(repeated.value("groupResults").toArray().first().toObject().value("status").toString(), "already-at-target");
+        const auto expanded = apply({{"id", "filled"}, {"collapsed", false}});
+        QCOMPARE(expanded.value("groupsChanged").toInt(-1), 1);
+        QVERIFY(canvas->isLaneDisplayed("member"));
+    }
     void publicCliControlsRealWindows()
     {
         const auto path = data_.filePath(QStringLiteral("同一路径 project.wave.json"));
@@ -200,8 +244,14 @@ private slots:
             {"relationIds", QJsonArray{"relation-response"}}}).code, 0);
         QVERIFY(canvas->selectedMarkerIds().contains("marker-active"));
         QVERIFY(canvas->selectedRelationIds().contains("relation-response"));
-        QCOMPARE(session(id, "view", {{"groups", QJsonArray{QJsonObject{{"id", "group-core"}, {"collapsed", true}}}}}).code, 0);
+        const QJsonObject collapse{{"groups", QJsonArray{QJsonObject{{"id", "group-core"}, {"collapsed", true}}}}};
+        const auto changedGroup = session(id, "view", collapse);
+        QCOMPARE(changedGroup.code, 0);
+        QCOMPARE(changedGroup.json.value("result").toObject().value("groupsChanged").toInt(-1), 1);
         QVERIFY(canvas->isGroupCollapsed("group-core"));
+        const auto sameGroup = session(id, "view", collapse);
+        QCOMPARE(sameGroup.code, 0);
+        QCOMPARE(sameGroup.json.value("result").toObject().value("groupsChanged").toInt(-1), 0);
         QCOMPARE(session(id, "view", {{"groups", QJsonArray{QJsonObject{{"id", "group-core"}, {"collapsed", false}}}},
             {"relationsVisible", false}, {"range", QJsonValue::Null}}).code, 0);
         QVERIFY(!canvas->relationsVisible());

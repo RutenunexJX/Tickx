@@ -406,6 +406,11 @@ QJsonObject MainWindow::executeSessionCommand(
             return fail("invalid-arguments", "groups must be an array of at most 1000 entries.");
         groups = arguments.value("groups").toArray();
         QSet<QString> unique;
+        QSet<QString> groupsWithMembers;
+        for (const auto& lane : scenario.lanes) {
+            if (lane.visible && lane.kind != LaneKind::Group && !lane.groupId.empty())
+                groupsWithMembers.insert(QString::fromStdString(lane.groupId));
+        }
         for (const auto& value : groups) {
             const auto item = value.toObject();
             const auto id = item.value("id").toString();
@@ -413,19 +418,42 @@ QJsonObject MainWindow::executeSessionCommand(
             if (!value.isObject() || item.size() != 2 || !item.value("collapsed").isBool()
                 || !lane || lane->kind != LaneKind::Group || !lane->visible || unique.contains(id))
                 return fail("unknown-group", "Each group requires a unique visible group ID and collapsed boolean.");
+            if (!groupsWithMembers.contains(id)) {
+                auto reply = fail("group-not-applicable", "Group has no visible member signals: " + id);
+                reply.insert("groupsChanged", 0);
+                reply.insert("groupResults", QJsonArray{QJsonObject{{"id", id}, {"status", "not-applicable"}}});
+                return reply;
+            }
             unique.insert(id);
         }
     }
-    if (dryRun) return success({{"dryRun", true}});
+    if (dryRun) {
+        QJsonObject details{{"dryRun", true}};
+        if (arguments.contains("groups")) details.insert("groupsChanged", 0);
+        return success(details);
+    }
     if (index != activeScenarioIndex_ && !switchActiveScenario(index, false))
         return fail("scenario-switch-failed", "The window could not switch scenarios.");
     if (!expanded.isEmpty()) canvas_->selectLaneHeaders(expanded, expanded.front());
     if (arguments.contains("range")) canvas_->setExplicitTimeRange(range);
     if (arguments.contains("markerIds") || arguments.contains("relationIds"))
         canvas_->restoreStableObjectSelections(markerIds, relationIds);
+    int groupsChanged = 0;
+    QJsonArray groupResults;
     for (const auto& value : groups) {
         const auto item = value.toObject();
-        canvas_->setGroupCollapsed(item.value("id").toString(), item.value("collapsed").toBool());
+        const auto id = item.value("id").toString();
+        const bool target = item.value("collapsed").toBool();
+        const bool previous = canvas_->isGroupCollapsed(id);
+        if (!canvas_->setGroupCollapsed(id, target) || canvas_->isGroupCollapsed(id) != target) {
+            groupResults.append(QJsonObject{{"id", id}, {"status", "not-applicable"}});
+            auto reply = fail("group-not-applicable", "The group could not change to its requested state: " + id);
+            reply.insert("groupsChanged", groupsChanged);
+            reply.insert("groupResults", groupResults);
+            return reply;
+        }
+        if (previous != target) ++groupsChanged;
+        groupResults.append(QJsonObject{{"id", id}, {"status", previous == target ? "already-at-target" : "applied"}});
     }
     if (arguments.contains("relationsVisible"))
         canvas_->setRelationsVisible(arguments.value("relationsVisible").toBool());
@@ -444,6 +472,8 @@ QJsonObject MainWindow::executeSessionCommand(
     }
     scheduleActiveScenarioLocationMemory();
     updateCommandActions();
+    if (arguments.contains("groups"))
+        return success({{"groupsChanged", groupsChanged}, {"groupResults", groupResults}});
     return success();
 }
 

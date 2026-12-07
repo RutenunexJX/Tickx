@@ -14,6 +14,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
 #include <QMenu>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -208,7 +209,12 @@ int main(int argc, char* argv[])
     watchdog.start(10'000);
     loop.exec();
     application.processEvents();
-    if (!current || !run->isEnabled() || run->text() != QStringLiteral("Rerun")) return 10;
+    if (!current || !run->isEnabled() || run->text() != QStringLiteral("Rerun")) {
+        const auto* label = window.findChild<QLabel*>(QStringLiteral("SimulationStateLabel"));
+        qWarning().noquote() << "Source navigation fixture simulation failed:"
+                             << (label ? label->toolTip() : QString{});
+        return 10;
+    }
 
     if (!window.revealSourceObject(
             countSemanticId,
@@ -251,5 +257,49 @@ int main(int argc, char* argv[])
     QDir().mkpath(QFileInfo(outputPath).absolutePath());
     const auto image = window.grab().toImage();
     if (!image.save(outputPath)) return 15;
-    return image.width() >= 1'200 && image.height() >= 700 ? 0 : 16;
+    if (image.width() < 1'200 || image.height() < 700) return 16;
+
+    auto sharedProject = window.project();
+    if (sharedProject.importedTraces.empty() || sharedProject.scenarios.empty()) return 18;
+    auto& mapping = sharedProject.importedTraces.front().signalMapping;
+    std::string countLane, resetLane;
+    for (const auto& lane : sharedProject.scenarios.front().lanes) {
+        if (lane.name == "count_o") countLane = lane.id;
+        if (lane.name == "rst_i") resetLane = lane.id;
+    }
+    if (!mapping.contains(countLane) || resetLane.empty()) return 19;
+    mapping[resetLane] = mapping.at(countLane);
+    const auto sharedPath = root.filePath(QStringLiteral("shared.wave.json"));
+    if (!wave::saveProjectFileAtomic(sharedProject, sharedPath, &saveError)) return 20;
+    const auto reopened = wave::loadProjectFile(sharedPath);
+    if (!reopened.ok()) return 21;
+    wave::MainWindow sharedWindow(*reopened.project, sharedPath, nullptr, std::nullopt, true);
+    QEventLoop loading;
+    bool loaded = false;
+    QObject::connect(&sharedWindow, &wave::MainWindow::initialTraceReferenceLoaded, &loading,
+        [&](bool ok, const QString&) { loaded = ok; loading.quit(); });
+    QTimer::singleShot(5'000, &loading, &QEventLoop::quit);
+    loading.exec();
+    if (!loaded || !sharedWindow.revealSourceObject(countSemanticId, {}, 0, 0, {}, {})) return 22;
+    auto* choose = sharedWindow.findChild<QAction*>(QStringLiteral("SimulationSourceNavigationAction"));
+    if (!choose || !choose->isEnabled() || !choose->menu() || choose->menu()->actions().size() != 2) return 23;
+    QString selectedId;
+    QObject::connect(&sharedWindow, &wave::MainWindow::sourceNavigationRequested, &sharedWindow,
+        [&](const QString&, int line, int, const QString& id, const QString& kind) {
+            requestedLine = line;
+            selectedId = id;
+            requestedKind = kind;
+        });
+    const auto resetSemanticId = QStringLiteral("sha256:") + QString(64, QLatin1Char('b'));
+    for (auto* choice : choose->menu()->actions()) {
+        const bool reset = choice->text().contains(QStringLiteral("rst_i"));
+        choice->trigger();
+        if (requestedLine != (reset ? 5 : 6) || selectedId != (reset ? resetSemanticId : countSemanticId)
+            || requestedKind != QStringLiteral("declaration")) return 24;
+    }
+    auto* sharedDrivers = sharedWindow.findChild<QToolButton*>(QStringLiteral("SimulationDriverNavigationButton"));
+    if (!sharedDrivers || sharedDrivers->menu()->actions().size() != 1) return 25;
+    sharedDrivers->menu()->actions().front()->trigger();
+    if (requestedLine != 12 || selectedId != countSemanticId || requestedKind != QStringLiteral("driver")) return 26;
+    return 0;
 }

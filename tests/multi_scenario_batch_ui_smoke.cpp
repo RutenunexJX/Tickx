@@ -17,6 +17,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 
+#include <algorithm>
 #include <iostream>
 
 namespace {
@@ -52,18 +53,35 @@ int main(int argc, char* argv[])
         QStringLiteral("stimulus.json"));
     const auto manifest = wave::parseZeroSlackModuleManifest(
         readFile(manifestPath));
-    const auto stimulus = wave::parseZeroSlackStimulusScenario(
+    auto stimulus = wave::parseZeroSlackStimulusScenario(
         readFile(sourceStimulusPath));
     if (!manifest.ok() || !stimulus.ok()) return 3;
+    auto& stimulusScenario = *stimulus.scenario;
+    stimulusScenario.schemaVersion = wave::ZeroSlackStimulusScenario::CurrentSchemaVersion;
+    const auto countPort = std::find_if(stimulusScenario.ports.begin(), stimulusScenario.ports.end(),
+        [](const auto& port) { return port.binding.name == "count_o"; });
+    if (countPort == stimulusScenario.ports.end()) return 3;
+    countPort->expectedSegments = {{0, stimulusScenario.duration, "0x0"}};
+    wave::SimulationCheckDefinition check;
+    check.id = "counter-value";
+    check.name = "Counter starts at maximum";
+    check.laneId = countPort->laneId;
+    check.expectedValue = "0xf";
+    stimulusScenario.checks = {check};
+    const auto scenarioDocument = wave::serializeZeroSlackStimulusScenario(stimulusScenario);
+    const auto updatedStimulus = wave::parseZeroSlackStimulusScenario(scenarioDocument);
+    if (!updatedStimulus.ok()) return 3;
     auto restored = wave::restoreZeroSlackStimulusScenario(
-        *manifest.manifest, *stimulus.scenario);
+        *manifest.manifest, *updatedStimulus.scenario);
     if (!restored.ok() || restored.project->scenarios.empty()) return 4;
 
     QTemporaryDir temporary;
     if (!temporary.isValid()) return 5;
     QDir root(temporary.path());
     const auto stimulusPath = root.filePath(QStringLiteral("active-stimulus.json"));
-    if (!QFile::copy(sourceStimulusPath, stimulusPath)) return 6;
+    QFile activeStimulus(stimulusPath);
+    if (!activeStimulus.open(QIODevice::WriteOnly) || activeStimulus.write(scenarioDocument) != scenarioDocument.size()) return 6;
+    activeStimulus.close();
     const auto scenarioDirectory = root.filePath(QStringLiteral("scenarios"));
     if (!QDir().mkpath(scenarioDirectory)) return 7;
 
@@ -167,16 +185,29 @@ int main(int argc, char* argv[])
         }
         return 12;
     }
-    if (!table->item(0, 0) || !table->item(1, 0)
-        || table->item(0, 0)->text() != QStringLiteral("Passed")
-        || table->item(1, 0)->text() != QStringLiteral("Passed")) {
+    const auto cell = [table](int row, int column) {
+        const auto* item = table->item(row, column);
+        return item ? item->text() : QString{};
+    };
+    if (table->columnCount() != 7 || table->horizontalHeaderItem(0)->text() != "Simulation"
+        || table->horizontalHeaderItem(2)->text() != "Checks" || table->horizontalHeaderItem(3)->text() != "Comparison"
+        || cell(0, 0) != "Succeeded" || cell(1, 0) != "Succeeded"
+        || cell(0, 2) != "Not run" || cell(0, 3) != "Not run"
+        || cell(1, 2) != "Not run" || cell(1, 3) != "Not run") {
         return 13;
     }
-    if (!table->item(0, 3) || !table->item(1, 3)
-        || table->item(0, 3)->text() != QStringLiteral("Built")
-        || table->item(1, 3)->text() != QStringLiteral("Cached")) {
+    if (cell(0, 5) != "Built" || cell(1, 5) != "Cached") {
         return 14;
     }
+    auto* checks = window.findChild<QAction*>("RunSimulationChecksAction");
+    auto* compare = window.findChild<QAction*>("RunSimulationCompareAction");
+    if (!checks || !checks->isEnabled() || !compare || !compare->isEnabled()) return 21;
+    checks->trigger();
+    compare->trigger();
+    qInfo() << "Batch after explicit verification:" << cell(0, 0) << cell(0, 2) << cell(0, 3)
+            << "second scenario:" << cell(1, 0) << cell(1, 2) << cell(1, 3);
+    if (cell(0, 0) != "Succeeded" || cell(0, 2) != "Failed" || cell(0, 3) != "Mismatch"
+        || cell(1, 2) != "Not run" || cell(1, 3) != "Not run") return 22;
     if (!runAll->isEnabled()) return 15;
     const auto reloaded = wave::loadProjectFile(request.resultProjectPath);
     if (!reloaded.ok() || reloaded.project->importedTraces.size() != 1) return 16;

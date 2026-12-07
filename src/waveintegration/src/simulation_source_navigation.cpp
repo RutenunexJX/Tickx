@@ -137,7 +137,8 @@ int matchScore(
     const SimulationSourceQuery& query)
 {
     int score = 0;
-    if (!query.semanticId.empty() && binding.semanticId == query.semanticId) {
+    if (!query.semanticId.empty() && !binding.semanticId.empty()) {
+        if (binding.semanticId != query.semanticId) return -1;
         score = 1000;
     } else if (!query.sourceFile.empty() && query.sourceLine > 0) {
         const auto* declaration = binding.declaration();
@@ -192,20 +193,32 @@ std::vector<SimulationSourceLink> SimulationSourceBinding::drivers() const
     return result;
 }
 
-SimulationSourceBinding simulationSourceBindingForTraceSignal(
+std::vector<SimulationSourceBinding> simulationSourceBindingsForTraceSignal(
     const Scenario& scenario,
     const ImportedTrace& trace,
     const TraceIndex& traceIndex,
     const std::string_view traceSignalId)
 {
     if (!traceIndex.findSignal(traceSignalId)) return {};
+    std::vector<SimulationSourceBinding> bindings;
     for (const auto& [laneId, mappedSignalId] : trace.signalMapping) {
         if (mappedSignalId != traceSignalId) continue;
         const auto* lane = laneForId(scenario, laneId);
         if (!lane) continue;
-        return bindingForLane(*lane, mappedSignalId);
+        auto binding = bindingForLane(*lane, mappedSignalId);
+        if (binding.available()) bindings.push_back(std::move(binding));
     }
-    return {};
+    return bindings;
+}
+
+SimulationSourceBinding simulationSourceBindingForTraceSignal(
+    const Scenario& scenario,
+    const ImportedTrace& trace,
+    const TraceIndex& traceIndex,
+    const std::string_view traceSignalId)
+{
+    auto bindings = simulationSourceBindingsForTraceSignal(scenario, trace, traceIndex, traceSignalId);
+    return bindings.size() == 1 ? std::move(bindings.front()) : SimulationSourceBinding{};
 }
 
 std::optional<SimulationSourceBinding> resolveSimulationSourceObject(

@@ -93,6 +93,7 @@ private:
     [[nodiscard]] qint64 visibleEnd() const noexcept;
     [[nodiscard]] double tickToX(qint64 tick) const noexcept;
     [[nodiscard]] qint64 xToTick(double x) const noexcept;
+    [[nodiscard]] double fitScale() const noexcept;
     void setZoom(double pixelsPerTick, double anchorX);
     void requestSourceNavigation();
 };

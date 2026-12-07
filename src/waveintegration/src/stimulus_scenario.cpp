@@ -2079,55 +2079,73 @@ StimulusScenarioRestoreResult restoreZeroSlackStimulusScenario(
         }
     }
 
+    struct Rename {
+        const StimulusScenarioPort* port;
+        std::string currentName;
+        bool sameOrder;
+    };
+    std::vector<Rename> strictRenames;
+    std::vector<Rename> widthRenames;
     for (const auto& port : saved.ports) {
         if (restoredNameBySavedName.contains(port.binding.name)) continue;
-        std::vector<std::string> compatibleCandidates;
-        std::vector<std::string> widthChangedCandidates;
         for (const auto& [name, lane] : currentPorts) {
             if (claimedCurrentNames.contains(name)) continue;
-            if (compatibleBinding(port, lane)) {
-                compatibleCandidates.push_back(name);
-            } else if (sameBindingExceptWidth(port, lane)) {
-                widthChangedCandidates.push_back(name);
-            }
+            const bool strict = compatibleBinding(port, lane);
+            if (!strict && !sameBindingExceptWidth(port, lane)) continue;
+            QStringList ignored;
+            const auto binding = bindingFromLane(lane, 0, ignored);
+            (strict ? strictRenames : widthRenames).push_back(
+                {&port, name, binding->sourceOrder == port.binding.sourceOrder});
         }
-        const auto selectUniqueCandidate = [&](const std::vector<std::string>& candidates)
-            -> std::optional<std::string> {
-            if (candidates.size() == 1) return candidates.front();
-            std::vector<std::string> sameOrder;
-            for (const auto& candidate : candidates) {
-                QStringList ignored;
-                const auto binding = bindingFromLane(currentPorts.at(candidate), 0, ignored);
-                if (binding && binding->sourceOrder == port.binding.sourceOrder) {
-                    sameOrder.push_back(candidate);
-                }
-            }
-            return sameOrder.size() == 1
-                ? std::optional<std::string>{sameOrder.front()} : std::nullopt;
-        };
-        auto candidate = selectUniqueCandidate(compatibleCandidates);
-        bool widthChanged = false;
-        if (!candidate) {
-            candidate = selectUniqueCandidate(widthChangedCandidates);
-            widthChanged = candidate.has_value();
-        }
-        if (!candidate) {
-            ++result.missingSavedPortCount;
-            continue;
-        }
-        restoredNameBySavedName.emplace(port.binding.name, *candidate);
-        claimedCurrentNames.insert(*candidate);
-        ++result.renamedPortCount;
-        if (widthChanged) {
-            ++result.widthChangedPortCount;
-            ++result.incompatiblePortCount;
-            widthChangedSavedNames.insert(port.binding.name);
-            incompatibleSavedNames.insert(port.binding.name);
-        }
-        result.diagnostics.append(
-            QStringLiteral("Saved port %1 was migrated to renamed port %2.")
-                .arg(qString(port.binding.name), qString(*candidate)));
     }
+    const auto available = [&](const Rename& rename) {
+        return !restoredNameBySavedName.contains(rename.port->binding.name)
+            && !claimedCurrentNames.contains(rename.currentName);
+    };
+    const auto allocate = [&](const std::vector<Rename>& candidates, bool widthChanged) {
+        for (const bool requireSameOrder : {true, false}) {
+            std::map<std::string, unsigned> savedChoices;
+            std::map<std::string, unsigned> currentClaims;
+            for (const auto& rename : candidates) {
+                if (!available(rename) || (requireSameOrder && !rename.sameOrder)) continue;
+                ++savedChoices[rename.port->binding.name];
+                ++currentClaims[rename.currentName];
+            }
+            for (const auto& rename : candidates) {
+                const auto& savedName = rename.port->binding.name;
+                if ((requireSameOrder && !rename.sameOrder) || !available(rename)
+                    || savedChoices[savedName] != 1 || currentClaims[rename.currentName] != 1) continue;
+                restoredNameBySavedName.emplace(savedName, rename.currentName);
+                claimedCurrentNames.insert(rename.currentName);
+                ++result.renamedPortCount;
+                if (widthChanged) {
+                    ++result.widthChangedPortCount;
+                    ++result.incompatiblePortCount;
+                    widthChangedSavedNames.insert(savedName);
+                    incompatibleSavedNames.insert(savedName);
+                }
+                result.diagnostics.append(
+                    QStringLiteral("Saved port %1 was migrated to renamed port %2.")
+                        .arg(qString(savedName), qString(rename.currentName)));
+            }
+        }
+    };
+    allocate(strictRenames, false);
+    // Ambiguous strict matches still take precedence over a width-only guess.
+    std::set<std::string> pendingSavedNames;
+    std::set<std::string> pendingCurrentNames;
+    for (const auto& rename : strictRenames) {
+        if (available(rename)) {
+            pendingSavedNames.insert(rename.port->binding.name);
+            pendingCurrentNames.insert(rename.currentName);
+        }
+    }
+    std::erase_if(widthRenames, [&](const Rename& rename) {
+        return pendingSavedNames.contains(rename.port->binding.name)
+            || pendingCurrentNames.contains(rename.currentName);
+    });
+    allocate(widthRenames, true);
+    result.missingSavedPortCount = saved.ports.size() - restoredNameBySavedName.size();
     for (const auto& [name, lane] : currentPorts) {
         static_cast<void>(lane);
         if (!claimedCurrentNames.contains(name)) ++result.newPortCount;

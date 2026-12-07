@@ -61,6 +61,7 @@ start/end、zoom、pan 三组选项互斥。zoom 为 in/out/fit，pan 为带符�
 
 laneIds 可以引用信号或分组；分组会展开为其可见成员。range 为 null 清除范围选择。
 markerIds、relationIds 选择稳定对象，groups 接受 `[{"id":"group-core","collapsed":true}]`。
+执行后，`groupResults` 按组返回 `applied` 或 `already-at-target`，`groupsChanged` 统计实际折叠或展开的组数。分组没有可见成员时，命令在修改视图前返回 `group-not-applicable` 错误，错误详情含 `not-applicable` 和零变更数。
 relationsVisible 控制关系覆盖层。持久化的隐藏/显示属于模型编辑，通过 apply 的
 update-signal / update-group 的 visible 字段修改，支持撤销。
 dryRun 只校验。整个视图请求先校验，再改变画布；无效对象或参数不会留下部分视图变更。

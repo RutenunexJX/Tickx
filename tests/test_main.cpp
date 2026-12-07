@@ -4564,6 +4564,7 @@ void testSerializationRoundTrip()
     project.extensions.emplace("futureRoot", R"({"enabled":true,"level":3})");
     project.scenarios.front().lanes.front().extensions.emplace("futureLane", R"(["a",2])");
     project.clockDomains.front().extensions.emplace("futureClock", R"("preserved")");
+    project.timeBaseExtensions.emplace("vendor", R"({"enabled":true,"epochs":[0,null,{"label":"sync"}]})");
     project.exportSettings.emplace("dpi", "300");
 
     const auto encoded = wave::serializeProject(project);
@@ -4574,6 +4575,10 @@ void testSerializationRoundTrip()
     const auto encodedAgain = wave::serializeProject(*result.project);
     const auto json = QJsonDocument::fromJson(encodedAgain).object();
     expect(json.contains(QStringLiteral("futureRoot")), "unknown root field was discarded");
+    const auto savedTimebase = json.value(QStringLiteral("timebase")).toObject();
+    expectEqual(savedTimebase.value(QStringLiteral("vendor")),
+                QJsonValue(QJsonDocument::fromJson(R"({"epochs":[0,null,{"label":"sync"}],"enabled":true})").object()),
+                "nested timebase metadata changed on round-trip");
     const auto lane = json.value(QStringLiteral("scenarios"))
                           .toArray()
                           .first()
@@ -4735,6 +4740,22 @@ void testTraceIdAndMappingCollisions()
     expectEqual(mapping, std::map<std::string, std::string>{
         {"DIRECT", "top.alias"}, {"left.req", "top.left.req"}},
         "mapping changed reference precedence, hierarchy boundaries or ambiguous-name handling");
+    signal("req", "left.req");
+    signal("req", "LEFT.req");
+    signal("data[7:0]", "left.gen[1].data[7:0]");
+    signal("data[7:0]", "dut.left.gen[1].data[7:0]");
+    scenario.lanes.emplace_back().id = "upper";
+    scenario.lanes.back().name = "LEFT.req";
+    scenario.lanes.emplace_back().id = "bus";
+    scenario.lanes.back().name = "left.gen[1].data";
+    for (int order = 0; order < 2; ++order) {
+        const auto exact = wave::suggestSignalMapping(scenario, trace);
+        expect(exact.at("left.req") == "left.req" && exact.at("upper") == "LEFT.req"
+                   && exact.at("bus") == "left.gen[1].data[7:0]"
+                   && !exact.contains("req"),
+               "case-sensitive exact trace paths lost to longer or ambiguous suffixes");
+        std::reverse(trace.traceSignals.begin(), trace.traceSignals.end());
+    }
 }
 
 void testTraceHierarchy()
@@ -5262,6 +5283,45 @@ void testExpectedActualCompareRules()
     expect(tolerant.matches(), "edge tolerance did not accept bounded edge skew");
     expectEqual(tolerant.toleratedEdgeCount, std::uint64_t{4}, "tolerated edge count is incorrect");
 
+    // Isolate the reset lane so the tests exercise both edges of a single pulse.
+    auto pulseProject = project;
+    auto& pulseScenario = pulseProject.scenarios.front();
+    auto& reset = *wave::findLane(pulseScenario, "lane-reset");
+    reset.segments = {{"low", 0, 40'000, "0", {}}};
+    auto pulseTrace = trace;
+    auto& actual = *pulseTrace.findSignal(reference.signalMapping.at(reset.id));
+    wave::CompareOptions pulseRule;
+    pulseRule.end = 40'000;
+    pulseRule.includedLaneIds.insert(reset.id);
+    const auto comparePulse = [&](wave::Tick allowedSkew) {
+        pulseRule.defaultRule.edgeTolerance = allowedSkew;
+        return wave::compareScenario(pulseProject, pulseScenario, pulseTrace, reference, pulseRule);
+    };
+    actual.transitions = {{0, "0"}, {10'000, "1"}, {13'000, "0"}};
+    for (const auto allowedSkew : {0, 5'000}) {
+        const auto extra = comparePulse(allowedSkew);
+        expect(extra.differences.size() == 1 && extra.toleratedEdgeCount == 0
+                   && extra.differences.front().start == 10'000 && extra.differences.front().end == 13'000,
+               "an unmatched 3 ns pulse must be reported at its actual ticks");
+    }
+    reset.segments = {{"low", 0, 10'000, "0", {}}, {"high", 10'000, 13'000, "1", {}},
+                      {"low2", 13'000, 40'000, "0", {}}};
+    actual.transitions = {{0, "0"}};
+    expect(!comparePulse(5'000).matches(), "a missing expected pulse was tolerated");
+    for (const auto skew : {-5'000, 5'000}) {
+        actual.transitions = {{0, "0"}, {10'000 + skew, "1"}, {13'000 + skew, "0"}};
+        const auto shifted = comparePulse(5'000);
+        expect(shifted.matches() && shifted.toleratedEdgeCount == 2,
+               "both edges of a displaced narrow pulse must pair within the inclusive tolerance");
+    }
+    actual.transitions = {{0, "0"}, {8'000, "1"}, {9'000, "0"}, {10'000, "1"}, {13'000, "0"}};
+    expect(!comparePulse(5'000).matches(), "a nearby matching edge consumed an additional pulse");
+    actual.transitions = {{0, "0"}, {8'000, "1"}, {9'000, "0"}, {11'000, "1"}, {14'000, "0"}};
+    const auto adjacent = comparePulse(5'000);
+    expect(adjacent.differences.size() == 1 && adjacent.differences.front().start == 8'000
+               && adjacent.differences.front().end == 9'000 && adjacent.toleratedEdgeCount == 2,
+           "an extra pulse should not invalidate later legal edge pairs");
+
     auto filteredReference = reference;
     filteredReference.signalMapping.erase("lane-request");
     wave::CompareOptions filtered;
@@ -5472,6 +5532,47 @@ void testLightweightSimulationChecks()
                && unavailable.outcomes.front().message.find("mapping")
                     != std::string::npos,
            "a missing actual mapping was not reported as unavailable");
+
+    std::istringstream input(
+        "$timescale 1ps $end\n$scope module tb $end\n$var wire 1 ! q $end\n"
+        "$upscope $end\n$enddefinitions $end\n#0\n0!\n#9900\n1!\n#10000\n");
+    wave::TraceParseOptions options;
+    options.projectTimeBase = project.timeBase;
+    const auto recorded = wave::parseVcd(input, options);
+    expect(recorded.ok() && recorded.index->endTick == 10'000, "VCD coverage fixture is invalid");
+    auto mapped = reference;
+    mapped.signalMapping["lane-reset"] = recorded.index->traceSignals.front().id;
+    auto point = valuePass;
+    point.laneId = "lane-reset";
+    point.tick = 10'000;
+    point.expectedValue = "1";
+    auto beyond = point;
+    beyond.tick = 10'100;
+    auto stable = stablePass;
+    stable.laneId = "lane-reset";
+    stable.start = 9'999;
+    stable.end = 10'001;  // The last sampled integer tick is included.
+    auto partial = stable;
+    partial.end = 10'100;
+    auto prior = point;
+    prior.tick = -1;
+    auto pending = responsePass;
+    pending.sourceLaneId = pending.targetLaneId = "lane-reset";
+    pending.targetEdge = wave::SimulationCheckEdge::Falling;
+    pending.start = 9'800;
+    pending.end = 10'000;
+    pending.minimumDelay = 0;
+    pending.maximumDelay = 200;
+    const auto coverage = wave::evaluateSimulationChecks(
+        project, scenario, *recorded.index, mapped, {point, beyond, stable, partial, prior, pending});
+    expect(coverage.passedCount == 2 && coverage.unavailableCount == 4 && !coverage.allPassed()
+               && coverage.outcomes[0].status == wave::SimulationCheckStatus::Passed
+               && coverage.outcomes[2].status == wave::SimulationCheckStatus::Passed,
+           "checks must use the sampled coverage for point, interval and response windows");
+    for (const auto i : {1, 3, 4, 5}) {
+        expect(coverage.outcomes[i].message.find("coverage") != std::string::npos,
+               "unsampled ticks need an explicit coverage diagnostic");
+    }
 }
 
 void testCompareDiagnosticsRelationsAndReports()
@@ -6340,6 +6441,32 @@ void testZeroSlackStructuredModuleManifestImport()
             sourceScenario, sourceTrace, sourceIndex, locationQuery);
         expect(locationMatch && locationMatch->traceSignalId == "dut.data_o",
                "portable source location did not resolve to the mapped trace signal");
+        locationQuery.semanticId = "different-object-on-the-same-line";
+        expect(!wave::resolveSimulationSourceObject(sourceScenario, sourceTrace, sourceIndex, locationQuery),
+               "a conflicting semantic ID was ignored for a matching source line");
+        auto multiLane = sourceScenario;
+        auto& legacyOutput = *wave::findLane(multiLane, sourceOutput->id);
+        legacyOutput.extensions.erase("waveSimulation.semanticId");
+        expect(wave::resolveSimulationSourceObject(multiLane, sourceTrace, sourceIndex, locationQuery).has_value(),
+               "source location fallback was lost for legacy lanes without a semantic ID");
+        auto missing = legacyOutput;
+        missing.id = "0-no-declaration";
+        missing.extensions.clear();
+        multiLane.lanes.push_back(missing);
+        sourceTrace.signalMapping[missing.id] = "dut.data_o";
+        expect(wave::simulationSourceBindingForTraceSignal(multiLane, sourceTrace, sourceIndex, "dut.data_o").laneId
+                   == sourceOutput->id, "a lane without a declaration masked a valid mapped lane");
+        auto alias = *sourceOutput;
+        alias.id = "another-declaration";
+        alias.extensions.erase("waveSimulation.sourceLinks");
+        alias.extensions["waveSimulation.sourceLine"] = "81";
+        multiLane.lanes.push_back(alias);
+        sourceTrace.signalMapping[alias.id] = "dut.data_o";
+        const auto choices = wave::simulationSourceBindingsForTraceSignal(multiLane, sourceTrace, sourceIndex, "dut.data_o");
+        expect(choices.size() == 2 && std::any_of(choices.begin(), choices.end(), [](const auto& choice) {
+                   return choice.declaration()->sourceLine == 81;
+               }) && !wave::simulationSourceBindingForTraceSignal(multiLane, sourceTrace, sourceIndex, "dut.data_o").available(),
+               "two mapped declarations were collapsed to an arbitrary source location");
         expect(!wave::simulationSourceBindingForTraceSignal(
                     sourceScenario, sourceTrace, sourceIndex, "dut.unmapped")
                     .available(),
@@ -6865,6 +6992,44 @@ void testZeroSlackStimulusScenarioContract()
                && migrated.widthChangedPortCount == 1
                && migrated.restoredPortCount == 7,
            "changed manifest did not report deterministic port migration results");
+    const auto dataPort = [](const QJsonArray& ports) {
+        for (const auto& value : ports) {
+            auto port = value.toObject();
+            if (port.value(QStringLiteral("name")).toString() == QStringLiteral("data_i")) return port;
+        }
+        return QJsonObject{};
+    };
+    auto narrowPort = dataPort(changedPorts);
+    auto widePort = dataPort(rebuiltPorts);
+    widePort.insert(QStringLiteral("name"), QStringLiteral("old_wide"));
+    auto oldRoot = changedRoot;
+    oldRoot.insert(QStringLiteral("clockCandidates"), QJsonArray{});
+    oldRoot.insert(QStringLiteral("resetCandidates"), QJsonArray{});
+    oldRoot.insert(QStringLiteral("ports"), QJsonArray{widePort, narrowPort});
+    const auto oldManifest = wave::parseZeroSlackModuleManifest(QJsonDocument(oldRoot).toJson());
+    expect(oldManifest.ok(), oldManifest.error.toStdString());
+    const auto oldImport = wave::importZeroSlackModuleManifest(*oldManifest.manifest);
+    expect(oldImport.ok(), oldImport.error.toStdString());
+    wave::StimulusScenarioViewState narrowView;
+    narrowView.selectedPortName = "data_i";
+    auto oldSaved = wave::exportZeroSlackStimulusScenario(
+        *oldImport.project, oldImport.project->scenarios.front(), narrowView);
+    expect(oldSaved.ok(), oldSaved.error.toStdString());
+    narrowPort.insert(QStringLiteral("name"), QStringLiteral("new_narrow"));
+    auto newRoot = oldRoot;
+    newRoot.insert(QStringLiteral("ports"), QJsonArray{narrowPort});
+    const auto newManifest = wave::parseZeroSlackModuleManifest(QJsonDocument(newRoot).toJson());
+    expect(newManifest.ok(), newManifest.error.toStdString());
+    for (int order = 0; order < 2; ++order) {
+        const auto reordered = wave::parseZeroSlackStimulusScenario(
+            wave::serializeZeroSlackStimulusScenario(*oldSaved.scenario));
+        expect(reordered.ok(), reordered.error.toStdString());
+        const auto reserved = wave::restoreZeroSlackStimulusScenario(*newManifest.manifest, *reordered.scenario);
+        expect(reserved.ok() && reserved.renamedPortCount == 1 && reserved.widthChangedPortCount == 0
+                   && reserved.missingSavedPortCount == 1 && reserved.view.selectedPortName == "new_narrow",
+               "width fallback claimed the only strict port match after a manifest change");
+        std::reverse(oldSaved.scenario->ports.begin(), oldSaved.scenario->ports.end());
+    }
     const auto& migratedLanes = migrated.project->scenarios.front().lanes;
     const auto migratedByName = [&migratedLanes](const std::string_view name)
         -> const wave::Lane* {
@@ -7033,11 +7198,32 @@ void testZeroSlackStimulusScenarioContract()
                     == stored.scenarios.front().scenario.identity,
            "relocating a simulation scenario store changed its portable content");
     QString removeError;
+    const auto renamedFile = QDir(scenarioStore.path()).filePath(QStringLiteral("renamed-by-user.json"));
+    expect(QFile::rename(namedWrite.filePath, renamedFile), "cannot rename a persisted scenario");
+    auto otherScenario = namedScenario;
+    otherScenario.scenarioId = "unrelated-id";
+    otherScenario.name = "Independent";
+    const auto otherWrite = wave::saveSimulationScenario(scenarioStore.path(), otherScenario, false);
+    expect(otherWrite.ok() && QFile::rename(otherWrite.filePath, namedWrite.filePath),
+           "cannot place a different valid scenario at the first scenario's generated path");
+    namedScenario.name = "Updated high traffic";
+    const auto renamedWrite = wave::saveSimulationScenario(scenarioStore.path(), namedScenario, false, namedWrite.filePath);
+    const auto afterSave = wave::loadSimulationScenarioStore(scenarioStore.path());
+    expect(renamedWrite.ok() && renamedWrite.filePath == renamedFile
+               && afterSave.scenarios.size() == 3 && std::any_of(afterSave.scenarios.begin(), afterSave.scenarios.end(),
+                   [&](const auto& item) { return item.filePath == renamedFile && item.scenario.name == namedScenario.name; }),
+           "saving a renamed scenario created a duplicate or failed to update the loaded file");
     expect(wave::removeSimulationScenario(
-               scenarioStore.path(), namedScenario.scenarioId, &removeError)
-               && wave::loadSimulationScenarioStore(scenarioStore.path())
-                    .scenarios.size() == 1,
+               scenarioStore.path(), namedScenario.scenarioId, &removeError, renamedWrite.filePath)
+               && !QFileInfo::exists(renamedFile) && QFileInfo::exists(defaultWrite.filePath)
+               && wave::loadSimulationScenarioStore(scenarioStore.path()).scenarios.size() == 2,
            removeError.toStdString());
+    expect(!wave::saveSimulationScenario(scenarioStore.path(), namedScenario, false).ok()
+               && !wave::removeSimulationScenario(scenarioStore.path(), namedScenario.scenarioId, &removeError),
+           "an absent scenario was allowed to overwrite or delete an unrelated ID");
+    QFile intact(namedWrite.filePath);
+    expect(intact.open(QIODevice::ReadOnly) && intact.readAll() == wave::serializeZeroSlackStimulusScenario(otherScenario),
+           "the unrelated scenario occupying the generated path changed");
 }
 
 QString toolchainFixturePath(const QString& name)

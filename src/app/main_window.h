@@ -389,9 +389,8 @@ private:
     void updateActiveActualSignal(const QString& signalId);
     void updateSourceNavigationControls();
     void navigateActiveActualSignalToDeclaration();
-    void rebuildDriverNavigationMenu();
-    [[nodiscard]] SimulationSourceBinding activeSourceBinding() const;
-    void requestSourceNavigation(const SimulationSourceLink& link);
+    [[nodiscard]] std::vector<SimulationSourceBinding> activeSourceBindings() const;
+    void requestSourceNavigation(const SimulationSourceLink& link, const std::string& semanticId);
     [[nodiscard]] bool exportSimulationStimulus(QString& error);
     [[nodiscard]] bool exportSimulationStimulus(
         const Scenario& scenario,
@@ -524,6 +523,7 @@ private:
     QAction* runSimulationCompareAction_{nullptr};
     QAction* runSimulationChecksAction_{nullptr};
     QAction* simulationSourceAction_{nullptr};
+    QMenu* simulationDeclarationsMenu_{nullptr};
     QAction* createSimulationScenarioAction_{nullptr};
     QAction* renameSimulationScenarioAction_{nullptr};
     QAction* deleteSimulationScenarioAction_{nullptr};
@@ -597,10 +597,17 @@ private:
     QString simulationStateDetail_;
     QString simulationScenarioDirectory_;
     std::string defaultSimulationScenarioId_;
+    std::map<std::string, QString> simulationScenarioPaths_;
     std::map<std::string, StimulusScenarioViewState> simulationScenarioViews_;
     quint64 simulationGeneration_{0};
     quint64 simulationBatchGeneration_{0};
-    std::map<std::size_t, SimulationRunReport> simulationBatchReports_;
+    struct BatchWaveformResult {
+        SimulationRunReport simulation;
+        QString checks;
+        QString comparison;
+    };
+    BatchWaveformResult* activeBatchWaveformResult();
+    std::map<std::size_t, BatchWaveformResult> simulationBatchReports_;
     std::optional<std::size_t> simulationBatchReturnScenarioIndex_;
     QString simulationBatchResultDirectory_;
     bool simulationStopRequested_{false};

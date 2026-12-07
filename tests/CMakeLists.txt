@@ -160,6 +160,15 @@ wave_add_toolchain_fixture(wave-toolchain-fixture-hang 4)
 wave_add_toolchain_fixture(wave-verilator-fixture 5)
 wave_add_toolchain_fixture(wave-simulator-fixture 6)
 
+if(WIN32)
+    add_executable(wave-process-tree-test process_tree_test.cpp)
+    target_link_libraries(wave-process-tree-test PRIVATE wavesim Qt6::Core)
+    wave_enable_warnings(wave-process-tree-test)
+    add_test(NAME wave-process-tree-test COMMAND wave-process-tree-test)
+    set_tests_properties(wave-process-tree-test PROPERTIES TIMEOUT 20
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;PATH=path_list_prepend:${CMAKE_BINARY_DIR}")
+endif()
+
 add_executable(wave-tests
     test_main.cpp
 )
@@ -1332,13 +1341,17 @@ set_tests_properties(wave-group-canvas-benchmark PROPERTIES
 add_executable(wave-export-navigation-test export_navigation_test.cpp)
 target_link_libraries(wave-export-navigation-test PRIVATE wavewidgets wavegenerate Qt6::Test)
 wave_enable_warnings(wave-export-navigation-test)
+add_executable(wave-image-pair-recovery-test image_pair_recovery_test.cpp)
+target_include_directories(wave-image-pair-recovery-test PRIVATE ${PROJECT_SOURCE_DIR}/src/wavegenerate/src)
+target_link_libraries(wave-image-pair-recovery-test PRIVATE wavegenerate Qt6::Test)
+wave_enable_warnings(wave-image-pair-recovery-test)
 add_executable(wave-simulation-clock-test simulation_clock_test.cpp)
 target_link_libraries(wave-simulation-clock-test PRIVATE wavesim wavecore Qt6::Test)
 target_compile_definitions(wave-simulation-clock-test PRIVATE
     WAVE_SOURCE_DIR="${CMAKE_SOURCE_DIR}" WAVE_TEST_CXX="${CMAKE_CXX_COMPILER}" WAVE_CXX_ID="${CMAKE_CXX_COMPILER_ID}")
 add_dependencies(wave-simulation-clock-test wave-verilator-fixture wave-toolchain-fixture-ready wave-simulator-fixture)
 wave_enable_warnings(wave-simulation-clock-test)
-foreach(_wave_export_simulation_test IN ITEMS wave-export-navigation-test wave-simulation-clock-test)
+foreach(_wave_export_simulation_test IN ITEMS wave-export-navigation-test wave-image-pair-recovery-test wave-simulation-clock-test)
     add_test(NAME ${_wave_export_simulation_test}
         COMMAND "${CMAKE_COMMAND}"
             "-DTEST_EXE=$<TARGET_FILE:${_wave_export_simulation_test}>"

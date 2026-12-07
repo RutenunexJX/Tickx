@@ -130,7 +130,7 @@ generation 可以物化结果；较旧运行无论先启动后完成，还是在
 GUI 的 `Run all (N)` 由 `SimulationBatchRun` 维护确定性队列，仍只复用一个
 `VerilatorSimulationRunner`。场景按工程顺序串行执行，每项使用独立 result project 与
 generation，因而不存在并发覆盖；所有项共享同一 build cache，刺激差异不会触发重复编译。
-单项失败记录诊断后继续，Stop 取消当前外部进程并将剩余项标记为 cancelled。成功报告留在
+单项失败记录诊断后继续，Stop 取消当前工具并将剩余项标记为 cancelled。Windows 将每个工具及其派生进程纳入同一作业，取消或超时后等待该作业的活动进程数降为零。Batch 表分别记录仿真、Checks 和比较，检查或比较在对应场景的结果波形上执行后更新。成功报告留在
 当前窗口中供 Batch 表切换，场景编辑、单项重跑或关闭窗口即失效，不写入持久化 schema。
 
 ## 结构化结果

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(Tickx VERSION 0.15.16 LANGUAGES CXX)
+project(Tickx VERSION 0.15.17 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 
@@ -187,6 +187,7 @@ add_library(wavegenerate STATIC
     src/wavegenerate/src/appearance.cpp
     src/wavegenerate/src/waveform_painter.cpp
     src/wavegenerate/src/export.cpp
+    src/wavegenerate/src/image_pair_transaction.cpp
 )
 target_include_directories(wavegenerate
     PUBLIC src/wavegenerate/include

@@ -171,15 +171,25 @@ private slots:
 
 #ifdef Q_OS_WIN
         const auto pngPath = output.filePath("scenario.png");
+        wave::ExportOptions options;
+        options.width = 840;
+        const auto replacement = wave::generateArtifactBundle(project, project.scenarios.front(), options);
+        QVERIFY2(replacement.ok(), qPrintable(replacement.error));
+        QVERIFY(replacement.artifacts->svg != result.artifacts->svg);
+        QVERIFY(replacement.artifacts->png != result.artifacts->png);
         const auto locked = CreateFileW(reinterpret_cast<LPCWSTR>(pngPath.utf16()), GENERIC_READ,
             FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         QVERIFY(locked != INVALID_HANDLE_VALUE);
-        const wave::ArtifactBundle replacement{QByteArray("replacement SVG"), QByteArray("replacement PNG")};
-        const bool replaced = wave::writeArtifactBundleAtomic(replacement, output.path(), "scenario", &error);
+        const bool replaced = wave::writeArtifactBundleAtomic(*replacement.artifacts, output.path(), "scenario", &error);
         CloseHandle(locked);
         QVERIFY(!replaced);
+        QVERIFY2(error.startsWith(QStringLiteral("Cannot replace %1:").arg(pngPath)), qPrintable(error));
         QCOMPARE(fileBytes(output.filePath("scenario.svg")), result.artifacts->svg);
         QCOMPARE(fileBytes(pngPath), result.artifacts->png);
+        QVERIFY2(wave::writeArtifactBundleAtomic(*replacement.artifacts, output.path(), "scenario", &error),
+                 qPrintable(error));
+        QCOMPARE(fileBytes(output.filePath("scenario.svg")), replacement.artifacts->svg);
+        QCOMPARE(fileBytes(pngPath), replacement.artifacts->png);
 #endif
 
         QFile previousSvg(output.filePath("blocked.svg"));

@@ -227,6 +227,91 @@ std::optional<std::string> expectedValueAt(
         : std::nullopt;
 }
 
+// Retiming is only valid for ordered pairs of edges with the same before/after
+// values. Never move a pair past an unmatched actual edge, which would erase a pulse.
+TraceSignal alignTraceEdges(
+    const Project& project, const Lane& lane, const TraceSignal& signal,
+    Tick start, Tick end, const std::vector<Tick>& expectedBoundaries,
+    const CompareRule& rule, std::uint64_t& toleratedEdges)
+{
+    TraceSignal aligned;
+    auto& actual = aligned.transitions;
+    for (const auto& transition : signal.visibleTransitions(start, end, true)) {
+        if (actual.empty() || actual.back().value != transition.value) {
+            actual.push_back(transition);
+        }
+    }
+    std::vector<std::optional<Tick>> paired(actual.size());
+    const auto withinTolerance = [&](Tick left, Tick right) {
+        const auto distance = static_cast<std::uint64_t>(std::max(left, right))
+                            - static_cast<std::uint64_t>(std::min(left, right));
+        return distance <= static_cast<std::uint64_t>(rule.edgeTolerance);
+    };
+    std::size_t j = 1;
+    while (j < actual.size() && actual[j].tick <= start) ++j;
+    for (const Tick tick : expectedBoundaries) {
+        if (tick <= start || tick >= end) continue;
+        const auto before = expectedValueAt(project, lane, tick - 1);
+        const auto after = expectedValueAt(project, lane, tick);
+        if (!before || !after || before == after) continue;
+        while (j < actual.size() && actual[j].tick < end) {
+            const Tick other = actual[j].tick;
+            if (withinTolerance(tick, other)
+                && valuesMatchImpl(lane, *before, actual[j - 1].value, rule)
+                && valuesMatchImpl(lane, *after, actual[j].value, rule)) {
+                paired[j++] = tick;
+                break;
+            }
+            if (other >= tick) break;
+            ++j;
+        }
+    }
+    std::vector<Tick> unresolved;
+    for (std::size_t i = 1; i < actual.size();) {
+        if (!paired[i]) {
+            ++i;
+            continue;
+        }
+        const auto first = i;
+        while (i < paired.size() && paired[i]) ++i;
+        if (*paired[first] <= actual[first - 1].tick
+            || (i < actual.size() && *paired[i - 1] >= actual[i].tick)) {
+            for (auto k = first; k < i; ++k) {
+                unresolved.push_back(*paired[k]);
+                paired[k].reset();
+            }
+            continue;
+        }
+        for (auto k = first; k < i; ++k) {
+            if (actual[k].tick != *paired[k]) {
+                actual[k].tick = *paired[k];
+                ++toleratedEdges;
+            }
+        }
+    }
+    // An extra pulse can precede the intended edge. In a rejected run, only
+    // retry immediate neighbours that can move without crossing another edge.
+    for (const Tick tick : unresolved) {
+        const auto next = std::lower_bound(actual.begin(), actual.end(), tick,
+            [](const TraceTransition& value, Tick target) { return value.tick < target; });
+        const auto right = static_cast<std::size_t>(next - actual.begin());
+        const auto before = expectedValueAt(project, lane, tick - 1);
+        const auto after = expectedValueAt(project, lane, tick);
+        for (auto k = right; k > 0 && right - k <= 1; --k) {
+            if (k == 0 || k >= actual.size() || paired[k] || actual[k].tick <= start || actual[k].tick >= end
+                || actual[k - 1].tick >= tick || (k + 1 < actual.size() && actual[k + 1].tick <= tick)) continue;
+            if (!withinTolerance(tick, actual[k].tick)
+                || !valuesMatchImpl(lane, *before, actual[k - 1].value, rule)
+                || !valuesMatchImpl(lane, *after, actual[k].value, rule)) continue;
+            if (actual[k].tick != tick) ++toleratedEdges;
+            paired[k] = tick;
+            actual[k].tick = tick;
+            break;
+        }
+    }
+    return aligned;
+}
+
 void addClockBoundaries(
     const ClockDomain& clock,
     const Tick start,
@@ -749,14 +834,22 @@ CompareResult compareScenario(
             if (it->start > result.start) boundaries.push_back(it->start);
             if (it->end > result.start && it->end < result.end) boundaries.push_back(it->end);
         }
-        for (const auto& transition : signal->visibleTransitions(result.start, result.end, false)) {
+        const auto& rule = ruleForLane(options, lane.id);
+        TraceSignal aligned;
+        if (rule.edgeTolerance > 0 && boundaries.size() > 2) {
+            std::sort(boundaries.begin(), boundaries.end());
+            boundaries.erase(std::unique(boundaries.begin(), boundaries.end()), boundaries.end());
+            aligned = alignTraceEdges(project, lane, *signal, result.start, result.end,
+                                      boundaries, rule, result.toleratedEdgeCount);
+        }
+        const auto& samples = aligned.transitions.empty() ? *signal : aligned;
+        for (const auto& transition : samples.visibleTransitions(result.start, result.end, false)) {
             if (transition.tick > result.start && transition.tick < result.end) {
                 boundaries.push_back(transition.tick);
             }
         }
         std::sort(boundaries.begin(), boundaries.end());
         boundaries.erase(std::unique(boundaries.begin(), boundaries.end()), boundaries.end());
-        const auto& rule = ruleForLane(options, lane.id);
         for (std::size_t index = 0; index + 1 < boundaries.size(); ++index) {
             const auto intervalStart = boundaries[index];
             const auto intervalEnd = boundaries[index + 1];
@@ -765,7 +858,7 @@ CompareResult compareScenario(
                 : nullptr;
             if (expectedSegment && isDontCareSegment(*expectedSegment)) continue;
             const auto expected = expectedValueAt(project, lane, intervalStart);
-            const auto* actualTransition = signal->valueAt(intervalStart);
+            const auto* actualTransition = samples.valueAt(intervalStart);
             if (!expected && !options.compareUndefinedExpected) continue;
             const auto expectedText = expected.value_or("<undefined>");
             const auto actualText = actualTransition
@@ -776,23 +869,6 @@ CompareResult compareScenario(
                 continue;
             }
 
-            bool tolerated = false;
-            if (rule.edgeTolerance > 0
-                && intervalEnd - intervalStart <= rule.edgeTolerance
-                && intervalStart > result.start
-                && intervalEnd < result.end) {
-                const auto beforeExpected = expectedValueAt(project, lane, intervalStart - 1);
-                const auto* beforeActual = signal->valueAt(intervalStart - 1);
-                const auto afterExpected = expectedValueAt(project, lane, intervalEnd);
-                const auto* afterActual = signal->valueAt(intervalEnd);
-                tolerated = beforeExpected && beforeActual && afterExpected && afterActual
-                    && valuesMatchImpl(lane, *beforeExpected, beforeActual->value, rule)
-                    && valuesMatchImpl(lane, *afterExpected, afterActual->value, rule);
-            }
-            if (tolerated) {
-                ++result.toleratedEdgeCount;
-                continue;
-            }
             appendDifference(
                 result,
                 summary,

@@ -28,6 +28,7 @@
 #include <QCheckBox>
 #include <QColor>
 #include <QCryptographicHash>
+#include <QCursor>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDateTime>
@@ -134,7 +135,7 @@ QString simulationBatchStateLabel(const SimulationBatchScenarioState state)
     switch (state) {
     case SimulationBatchScenarioState::Pending: return QObject::tr("Pending");
     case SimulationBatchScenarioState::Running: return QObject::tr("Running");
-    case SimulationBatchScenarioState::Succeeded: return QObject::tr("Passed");
+    case SimulationBatchScenarioState::Succeeded: return QObject::tr("Succeeded");
     case SimulationBatchScenarioState::Failed: return QObject::tr("Failed");
     case SimulationBatchScenarioState::Cancelled: return QObject::tr("Cancelled");
     }
@@ -1680,12 +1681,12 @@ MainWindow::MainWindow(Project project, QString projectFile, QWidget* parent,
         simulationBatchTable_ = ui::table(simulationBatchPanel);
         simulationBatchTable_->setObjectName(
             QStringLiteral("SimulationBatchResultTable"));
-        simulationBatchTable_->setColumnCount(5);
+        simulationBatchTable_->setColumnCount(7);
         simulationBatchTable_->setHorizontalHeaderLabels({
-            tr("Status"), tr("Scenario"), tr("Result"), tr("Model"),
-            tr("Duration")});
+            tr("Simulation"), tr("Scenario"), tr("Checks"), tr("Comparison"),
+            tr("Result"), tr("Model"), tr("Duration")});
         simulationBatchTable_->horizontalHeader()->setSectionResizeMode(
-            2, QHeaderView::Stretch);
+            4, QHeaderView::Stretch);
         simulationBatchTable_->setSelectionBehavior(
             QAbstractItemView::SelectRows);
         simulationBatchTable_->setSelectionMode(
@@ -1960,6 +1961,7 @@ MainWindow::MainWindow(Project project, QString projectFile, QWidget* parent,
                 this, &MainWindow::navigateActiveActualSignalToDeclaration);
         simulationSourceAction_->setObjectName(
             QStringLiteral("SimulationSourceNavigationAction"));
+        simulationDeclarationsMenu_ = ui::menu(this);
         simulationDriversButton_ = ui::toolButton(resultToolbar);
         simulationDriversButton_->setObjectName(
             QStringLiteral("SimulationDriverNavigationButton"));
@@ -2279,6 +2281,7 @@ void MainWindow::loadStoredSimulationScenarios()
             continue;
         }
         auto scenario = restored.project->scenarios.front();
+        simulationScenarioPaths_[scenario.id] = entry.filePath;
         restoredViews[scenario.id] = restored.view;
         if (entry.isDefault) defaultSimulationScenarioId_ = scenario.id;
         restoredScenarios.push_back(std::move(scenario));
@@ -2351,11 +2354,13 @@ bool MainWindow::persistActiveSimulationScenario(QString* error)
     const auto saved = saveSimulationScenario(
         simulationScenarioDirectory_,
         *exported.scenario,
-        scenario->id == defaultSimulationScenarioId_);
+        scenario->id == defaultSimulationScenarioId_,
+        simulationScenarioPaths_[scenario->id]);
     if (!saved.ok()) {
         if (error) *error = saved.error;
         return false;
     }
+    simulationScenarioPaths_[scenario->id] = saved.filePath;
     simulationScenarioViews_[scenario->id] = view;
     return true;
 }
@@ -2483,13 +2488,14 @@ void MainWindow::deleteSimulationScenario()
     }
     QString error;
     if (!removeSimulationScenario(
-            simulationScenarioDirectory_, scenarioId, &error)) {
+            simulationScenarioDirectory_, scenarioId, &error, simulationScenarioPaths_[scenarioId])) {
         ui::MessageBox::warning(this, tr("Delete scenario"), error);
         return;
     }
     project_.scenarios.erase(
         project_.scenarios.begin() + static_cast<std::ptrdiff_t>(activeScenarioIndex_));
     simulationScenarioViews_.erase(scenarioId);
+    simulationScenarioPaths_.erase(scenarioId);
     std::set<std::string> usedClockIds;
     for (const auto& candidate : project_.scenarios) {
         for (const auto& lane : candidate.lanes) {
@@ -2854,11 +2860,13 @@ bool MainWindow::exportSimulationStimulus(
         const auto saved = saveSimulationScenario(
             simulationScenarioDirectory_,
             *exported.scenario,
-            scenario.id == defaultSimulationScenarioId_);
+            scenario.id == defaultSimulationScenarioId_,
+            simulationScenarioPaths_[scenario.id]);
         if (!saved.ok()) {
             error = saved.error;
             return false;
         }
+        simulationScenarioPaths_[scenario.id] = saved.filePath;
         simulationScenarioViews_[scenario.id] = view;
     }
     return true;
@@ -3091,7 +3099,7 @@ void MainWindow::finishSimulationBatchScenario(
     if (!simulationBatchRun_.completeCurrent(report)) return;
     if (succeeded) {
         simulationBatchReports_.insert_or_assign(
-            scenarioIndex, std::move(report));
+            scenarioIndex, BatchWaveformResult{std::move(report), {}, {}});
     }
     updateSimulationBatchView();
     if (simulationBatchRun_.running()) {
@@ -3139,7 +3147,7 @@ void MainWindow::finishSimulationBatch()
         simulationStateMachine_.markFailed();
     }
 
-    auto message = tr("Batch complete: %1 passed, %2 failed, %3 cancelled")
+    auto message = tr("Simulations: %1 succeeded, %2 failed, %3 cancelled")
         .arg(static_cast<qulonglong>(summary.succeeded))
         .arg(static_cast<qulonglong>(summary.failed))
         .arg(static_cast<qulonglong>(summary.cancelled));
@@ -3189,24 +3197,30 @@ void MainWindow::updateSimulationBatchView()
         simulationBatchTable_->setItem(row, 0, status);
         simulationBatchTable_->setItem(
             row, 1, new QTableWidgetItem(result.scenario.scenarioName));
+        const auto entry = simulationBatchReports_.find(result.scenario.scenarioIndex);
+        const auto* waveform = entry == simulationBatchReports_.end() ? nullptr : &entry->second;
+        simulationBatchTable_->setItem(row, 2, new QTableWidgetItem(
+            waveform && !waveform->checks.isEmpty() ? waveform->checks : tr("Not run")));
+        simulationBatchTable_->setItem(row, 3, new QTableWidgetItem(
+            waveform && !waveform->comparison.isEmpty() ? waveform->comparison : tr("Not run")));
         const auto resultText = result.state
                 == SimulationBatchScenarioState::Succeeded
             ? tr("Waveform available")
             : result.diagnostic;
         auto* resultItem = new QTableWidgetItem(resultText);
         resultItem->setToolTip(resultText);
-        simulationBatchTable_->setItem(row, 2, resultItem);
+        simulationBatchTable_->setItem(row, 4, resultItem);
         const auto modelText = result.state
                 == SimulationBatchScenarioState::Succeeded
             ? result.buildCacheHit ? tr("Cached") : tr("Built")
             : QString{};
         simulationBatchTable_->setItem(
-            row, 3, new QTableWidgetItem(modelText));
+            row, 5, new QTableWidgetItem(modelText));
         const auto durationText = result.durationMs > 0
             ? tr("%1 ms").arg(result.durationMs)
             : QString{};
         simulationBatchTable_->setItem(
-            row, 4, new QTableWidgetItem(durationText));
+            row, 6, new QTableWidgetItem(durationText));
     }
 
     const auto summary = simulationBatchRun_.summary();
@@ -3216,7 +3230,7 @@ void MainWindow::updateSimulationBatchView()
         return;
     }
     simulationBatchSummary_->setText(
-        tr("%1/%2 complete · %3 passed · %4 failed · %5 cancelled")
+        tr("Simulations: %1/%2 complete · %3 succeeded · %4 failed · %5 cancelled")
             .arg(static_cast<qulonglong>(
                 summary.succeeded + summary.failed + summary.cancelled))
             .arg(static_cast<qulonglong>(summary.total))
@@ -3238,11 +3252,21 @@ bool MainWindow::showSimulationBatchResult(
         error = tr("The scenario could not be activated");
         return false;
     }
-    auto selectedReport = report->second;
+    auto selectedReport = report->second.simulation;
     invalidateCompareResult();
     if (!applySimulationResult(selectedReport, error)) return false;
     populateSimulationCheckTable();
     return true;
+}
+
+MainWindow::BatchWaveformResult* MainWindow::activeBatchWaveformResult()
+{
+    const auto entry = simulationBatchReports_.find(activeScenarioIndex_);
+    const auto* reference = activeTraceReference();
+    if (entry == simulationBatchReports_.end() || !reference
+        || QFileInfo(entry->second.simulation.artifacts.vcdPath) != QFileInfo(resolvedTracePath(*reference)))
+        return nullptr;
+    return &entry->second;
 }
 
 void MainWindow::revealSimulationBatchResult(const int row, const int)
@@ -3382,7 +3406,7 @@ void MainWindow::refreshTraceViews()
     updateSourceNavigationControls();
 }
 
-SimulationSourceBinding MainWindow::activeSourceBinding() const
+std::vector<SimulationSourceBinding> MainWindow::activeSourceBindings() const
 {
     const auto* scenario = activeScenario();
     const auto* reference = activeTraceReference();
@@ -3390,7 +3414,7 @@ SimulationSourceBinding MainWindow::activeSourceBinding() const
         || activeActualSignalId_.empty()) {
         return {};
     }
-    return simulationSourceBindingForTraceSignal(
+    return simulationSourceBindingsForTraceSignal(
         *scenario, *reference, *traceIndex_, activeActualSignalId_);
 }
 
@@ -3411,64 +3435,62 @@ void MainWindow::updateActiveActualSignal(const QString& signalId)
 
 void MainWindow::updateSourceNavigationControls()
 {
-    const auto binding = activeSourceBinding();
-    const auto* declaration = binding.declaration();
-    if (simulationSourceAction_) {
-        simulationSourceAction_->setEnabled(declaration != nullptr);
-        simulationSourceAction_->setToolTip(
-            declaration
-                ? tr("Open %1:%2 in ZeroSlack")
-                      .arg(QString::fromStdString(declaration->sourceFile))
-                      .arg(declaration->sourceLine)
-                : tr("Select a mapped Actual signal with source metadata"));
+    if (!simulationSourceAction_ || !simulationDriversButton_) return;
+    const auto bindings = activeSourceBindings();
+    auto* drivers = simulationDriversButton_->menu();
+    drivers->clear();
+    simulationDeclarationsMenu_->clear();
+    const bool chooseDeclaration = bindings.size() > 1;
+    simulationSourceAction_->setMenu(chooseDeclaration ? simulationDeclarationsMenu_ : nullptr);
+    simulationSourceAction_->setEnabled(!bindings.empty());
+    simulationSourceAction_->setToolTip(chooseDeclaration
+        ? tr("Choose a mapped declaration to open in ZeroSlack")
+        : tr("Select a mapped Actual signal with source metadata"));
+    for (const auto& binding : bindings) {
+        const auto& declaration = *binding.declaration();
+        const auto port = QString::fromStdString(binding.accessPath.empty() ? binding.name : binding.accessPath);
+        const auto location = QStringLiteral("%1:%2:%3").arg(QString::fromStdString(declaration.sourceFile))
+            .arg(declaration.sourceLine).arg(declaration.sourceColumn);
+        if (chooseDeclaration) {
+            simulationDeclarationsMenu_->addAction(tr("%1  ·  %2").arg(port, location), this,
+                [this, declaration, id = binding.semanticId] { requestSourceNavigation(declaration, id); });
+        } else {
+            simulationSourceAction_->setToolTip(tr("Open %1 in ZeroSlack").arg(location));
+        }
+        for (const auto& driver : binding.drivers()) {
+            const auto driverLocation = tr("%1:%2")
+                .arg(QString::fromStdString(driver.sourceFile)).arg(driver.sourceLine);
+            auto label = driver.label.empty() ? driverLocation
+                : tr("%1  ·  %2").arg(QString::fromStdString(driver.label), driverLocation);
+            if (chooseDeclaration) label = tr("%1  ·  %2").arg(port, label);
+            drivers->addAction(label, this, [this, driver, id = binding.semanticId] {
+                requestSourceNavigation(driver, id);
+            });
+        }
     }
-    rebuildDriverNavigationMenu();
-}
-
-void MainWindow::rebuildDriverNavigationMenu()
-{
-    if (!simulationDriversButton_ || !simulationDriversButton_->menu()) return;
-    auto* menu = simulationDriversButton_->menu();
-    menu->clear();
-    const auto binding = activeSourceBinding();
-    const auto drivers = binding.drivers();
-    simulationDriversButton_->setEnabled(!drivers.empty());
-    simulationDriversButton_->setText(
-        drivers.empty() ? tr("Drivers") : tr("Drivers (%1)").arg(drivers.size()));
-    for (const auto& driver : drivers) {
-        const auto location = tr("%1:%2")
-            .arg(QFileInfo(QString::fromStdString(driver.sourceFile)).fileName())
-            .arg(driver.sourceLine);
-        const auto label = driver.label.empty()
-            ? location
-            : tr("%1  ·  %2")
-                  .arg(QString::fromStdString(driver.label), location);
-        menu->addAction(label, this, [this, driver] {
-            requestSourceNavigation(driver);
-        });
-    }
+    const auto driverCount = drivers->actions().size();
+    simulationDriversButton_->setEnabled(driverCount > 0);
+    simulationDriversButton_->setText(driverCount ? tr("Drivers (%1)").arg(driverCount) : tr("Drivers"));
 }
 
 void MainWindow::navigateActiveActualSignalToDeclaration()
 {
-    const auto binding = activeSourceBinding();
-    if (const auto* declaration = binding.declaration()) {
-        requestSourceNavigation(*declaration);
+    const auto bindings = activeSourceBindings();
+    if (bindings.size() == 1) {
+        requestSourceNavigation(*bindings.front().declaration(), bindings.front().semanticId);
+    } else if (bindings.size() > 1) {
+        simulationDeclarationsMenu_->popup(QCursor::pos());
     }
 }
 
-void MainWindow::requestSourceNavigation(const SimulationSourceLink& link)
+void MainWindow::requestSourceNavigation(const SimulationSourceLink& link, const std::string& semanticId)
 {
-    const auto binding = activeSourceBinding();
-    if (!binding.available() || link.sourceFile.empty()
-        || link.sourceLine <= 0 || link.sourceColumn <= 0) {
-        return;
-    }
+    if (link.sourceFile.empty() || link.sourceLine <= 0 || link.sourceColumn <= 0) return;
     emit sourceNavigationRequested(
         QString::fromStdString(link.sourceFile),
         link.sourceLine,
         link.sourceColumn,
-        QString::fromStdString(binding.semanticId),
+        QString::fromStdString(semanticId),
         link.kind == SimulationSourceLinkKind::Driver
             ? QStringLiteral("driver")
             : QStringLiteral("declaration"));
@@ -8316,6 +8338,10 @@ void MainWindow::runCompare()
     setProperty(
         "wavewidgets.compareDifferenceCount",
         static_cast<qulonglong>(compareResult_->differences.size()));
+    if (auto* batch = activeBatchWaveformResult()) {
+        batch->comparison = compareResult_->matches() ? tr("Match") : tr("Mismatch");
+        updateSimulationBatchView();
+    }
 }
 
 void MainWindow::addValueSimulationCheck()
@@ -8775,6 +8801,13 @@ void MainWindow::runSimulationChecks()
     setProperty(
         "wavewidgets.checkUnavailableCount",
         static_cast<qulonglong>(simulationCheckResult_->unavailableCount));
+    if (auto* batch = activeBatchWaveformResult()) {
+        if (simulationCheckResult_->failedCount) batch->checks = tr("Failed");
+        else if (simulationCheckResult_->unavailableCount) batch->checks = tr("Unavailable");
+        else if (simulationCheckResult_->passedCount) batch->checks = tr("Passed");
+        else batch->checks.clear();
+        updateSimulationBatchView();
+    }
 }
 
 void MainWindow::revealSimulationCheckOutcome(const int row, const int column)

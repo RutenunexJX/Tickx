@@ -891,10 +891,10 @@ QJsonObject projectToJson(const Project& project)
     root.insert(QStringLiteral("schemaVersion"), project.schemaVersion);
     root.insert(QStringLiteral("projectId"), qString(project.id));
     root.insert(QStringLiteral("name"), qString(project.name));
-    root.insert(
-        QStringLiteral("timebase"),
-        QJsonObject{{QStringLiteral("picosecondsPerTick"),
-                     integerValue(project.timeBase.picosecondsPerTick)}});
+    QJsonObject timebase;
+    applyExtensions(timebase, project.timeBaseExtensions);
+    timebase.insert(QStringLiteral("picosecondsPerTick"), integerValue(project.timeBase.picosecondsPerTick));
+    root.insert(QStringLiteral("timebase"), timebase);
 
     QJsonArray clocks;
     for (const auto& clock : project.clockDomains) clocks.append(clockToJson(clock));
@@ -931,12 +931,14 @@ std::optional<Project> projectFromJson(const QJsonObject& root, QString& error)
         error = QStringLiteral("timebase must be an object");
         return std::nullopt;
     }
+    const auto timebase = timebaseValue.toObject();
     const auto picoseconds = readInteger(
-        timebaseValue.toObject().value(QStringLiteral("picosecondsPerTick")),
+        timebase.value(QStringLiteral("picosecondsPerTick")),
         QStringLiteral("timebase.picosecondsPerTick"),
         error);
     if (!picoseconds) return std::nullopt;
     project.timeBase.picosecondsPerTick = *picoseconds;
+    project.timeBaseExtensions = captureExtensions(timebase, {"picosecondsPerTick"});
     if (!project.timeBase.isValid()) {
         error = QStringLiteral("timebase.picosecondsPerTick must be positive");
         return std::nullopt;
