@@ -58,21 +58,20 @@ wave-cli apply <project.wave.json> <operations.json|-> \
   (--output=PATH|--in-place|--dry-run) [--scenario=SELECTOR] \
   [--expect-sha256=HEX] [--backup[=PATH]] [--pretty]
 wave-cli generate <wave-generate arguments...>
-wave-cli compare <wave-compare arguments...>
 wave-cli bridge <wave-bridge arguments...>
 ```
 
 原生命令的成功结果写入 stdout，失败结果以输出 JSON schema 写入 stderr。除
 `--help` 和 `--version` 外，调用方不需要解析自然语言文本；`capabilities` 成功时使用独立的
-能力发现 schema。该结构化输出约定不适用于下述三个兼容适配命令。
+能力发现 schema。该结构化输出约定不适用于下述两个兼容适配命令。
 
-`generate`、`compare` 与 `bridge` 是兼容适配命令。它们从 `wave-cli` 所在目录启动对应的
-`wave-generate`、`wave-compare` 或 `wave-bridge`，原样转发参数、文本输出和退出码；旧可执行文件
+`generate` 与 `bridge` 是兼容适配命令。它们从 `wave-cli` 所在目录启动对应的
+`wave-generate` 或 `wave-bridge`，原样转发参数、文本输出和退出码；旧可执行文件
 继续可直接调用。能力报告的 `compatibilityCommands` 以 `compatibilityAdapter: true`、`legacyExecutable` 和
-`structuredOutput: false` 明确标识这三个入口，调用方不得把它们的输出误当作
-`wave-workbench.cli/v1`。这三个入口完成迁移后再进行输出协议升级，不在兼容层中静默改变旧契约。
+`structuredOutput: false` 明确标识这两个入口，调用方不得把它们的输出误当作
+`wave-workbench.cli/v1`。这两个入口完成迁移后再进行输出协议升级，不在兼容层中静默改变旧契约。
 
-下表为原生命令的退出码。三个兼容适配命令原样返回对应旧工具的退出码：
+下表为原生命令的退出码。两个兼容适配命令原样返回对应旧工具的退出码：
 
 | 退出码 | 含义 |
 |---:|---|
@@ -116,11 +115,6 @@ Clock Lane 仅在工程恰有一个 ClockDomain 时自动关联，多时钟或�
 目标歧义时可直接解除分组，不会猜测替代 Group，
 `relationClockRepair` 表示 Relation 的非空 ClockDomain 引用会被独立校验；仅在两端能够
 唯一证明共同有效时钟，或两端均无时钟时自动恢复，冲突与歧义不会被猜测，
-`traceIdentityValidation` 与 `traceIdentityRepair` 表示 Imported Trace 的空/重复稳定 ID
-可通过快照引用精确诊断和修复，`traceReferenceValidation` 与 `traceReferenceRepair` 表示
-空源路径或非 VCD/FST/CSV 格式可在读取外部文件前显式诊断和修复，`traceMappingValidation` 与
-`traceMappingRepair` 表示本地
-可证明的无效 Lane 映射可被诊断并精确删除，
 `nonRegressiveApplyValidation` 表示 `apply` 会比较编辑前后的 error 指纹，只接受有效结果或
 不引入新错误的渐进式修复，
 `relationReadyEdgeQuery` 表示当前二进制支持紧凑 Relation 端点查询，
@@ -156,8 +150,8 @@ Clock Lane 仅在工程恰有一个 ClockDomain 时自动关联，多时钟或�
 推导。输出路径缺少 `.wave.json` 时会自动补全，已存在的路径始终拒绝覆盖。
 
 ```powershell
-.\build\wave-cli.exe new .\stimulus `
-  "--name=Handshake stimulus" "--duration=80 ns" `
+.\build\wave-cli.exe new .\drawing `
+  "--name=Handshake drawing" "--duration=80 ns" `
   --operations=.\tests\fixtures\cli-new-operations.json --pretty
 ```
 
@@ -170,10 +164,8 @@ Scenario ID 再由工程 ID、Scenario 名与 End 确定；跨系统需要固定
 ## 读取与校验
 
 `inspect` 输出工程、timebase、ClockDomain、Scenario、Lane、Segment、Event、
-Relation、Marker、导入 trace 和链接资源。`--scenario` 只过滤返回的 Scenario，
+Relation、Marker 和链接资源。`--scenario` 只过滤返回的 Scenario，
 不会删除工程级上下文。稳定 ID、源文件绝对路径与 `sourceSha256` 可直接用于后续编辑。
-完整输出还公开每个 Imported Trace 的 `traceIndex`、快照绑定 `traceRef` 和
-`signalMapping`；`--summary` 只保留映射计数，不复制映射表。
 只需要定位信号时使用 `--summary`：它保留工程、时钟、Scenario 与 Lane 的稳定 ID、类型、
 宽度和计数，但省略 Segment、Event、Relation、Marker 与扩展载荷，避免自动化调用读取整份
 波形。
@@ -183,7 +175,7 @@ Relation、Marker、导入 trace 和链接资源。`--scenario` 只过滤返回�
 因此交互调用可直接写 `req`、`clk`，后续程序仍可使用 `lane-request`、`clock-main` 串联。
 Scenario 选择还要求最终稳定 ID 非空且唯一。工程只有一个 Scenario 时可以省略
 `--scenario`；工程包含多个 Scenario 时省略即拒绝，不会默认采用数组首项。同一规则也用于
-`wave-generate`、`wave-compare`、`wave-bridge import-signals` 和
+`wave-generate`、`wave-bridge import-signals` 和
 `wave-bridge pinloom-entry`；其中 Generate 的旧位置 Scenario ID 仅作为兼容别名保留。
 
 `signals` 是面向定位的最小查询。`--match` 对信号名称或稳定 ID 做大小写不敏感的包含匹配，
@@ -392,32 +384,6 @@ Relation 的非空 `clockDomainId` 必须唯一解析到工程 ClockDomain；缺
 调用方仍可通过 `update-relation` 显式指定意图。自动恢复只修改 Relation ClockDomain，不改变
 端点、延迟、condition、严重性、描述、Event、Lane、Segment 或波形。
 
-Imported Trace 的 `id` 必须非空且在 `importedTraces` 数组内唯一。违反时按工程级结构身份
-错误返回 `missing-stable-id` 或 `duplicate-stable-id`、精确 `importedTraces[N].id` 路径、
-Trace 索引、ID 匹配数和与完整快照绑定的 `traceRef`。`repair-trace-identity` 只接受该
-`traceRef`，避免重复或空 ID 导致选错对象；省略 `newId` 时按快照确定性生成未占用的
-`trace-auto-*`，也可显式提供唯一非空 ID。操作只更新 ID，保留路径、格式、偏移、映射和扩展
-载荷；健康身份、冲突新 ID 和已变化快照均原子拒绝。
-
-Imported Trace 的 `path` 去除首尾空白后必须非空，`format` 必须大小写不敏感地等于 `vcd`
-或 `csv`。违反时每条 Trace 只返回一项 `trace-reference-invalid`，但 `paths`、`problems`
-和 `repairProperties` 会同时列出所有无效属性；`traceReferenceContext` 公开规范化格式、
-支持格式及 `filesystemVerification=not-performed`。该校验只判断工程内引用结构，不检查文件
-是否存在，也不根据扩展名猜测格式。
-
-`repair-trace-reference` 必须使用问题返回的 `traceRef`，并显式提供 `path`、`format` 中至少
-一项；省略的属性沿用原值，最终引用必须同时满足路径和格式约束，否则整批拒绝。显式格式会规范
-为小写。操作只更新目标 Trace 的路径/格式，保留 ID、偏移、映射和扩展载荷；健康引用与已变化
-快照均拒绝。
-
-Imported Trace 的 `signalMapping` 键必须指向工程任一 Scenario 中存在的非 Group Lane，值必须
-是非空 Actual signal ID。违反时返回 `trace-mapping-invalid`、精确映射路径、
-`traceContext` 和 `traceMappingContext`；上下文公开 Lane 匹配数、Actual ID 是否存在、问题码、
-修复动作，以及外部信号尚未校验这一边界。`repair-trace-mapping` 只删除已证明无效的映射项，
-不读取或改写 VCD/FST/CSV，也不猜测替代信号。可用唯一 `traceId` 寻址；Trace ID 重复时使用
-`validate` 返回的快照绑定 `traceRef`。快照变化后旧引用原子失效，同一 Trace 的多项修复应在
-首项后使用唯一 `traceId`，或重新 `validate` 获取新引用。
-
 ## 原子编辑
 
 编辑文件格式：
@@ -477,9 +443,7 @@ Marker 名称与几何问题使用同一门禁；普通 `update-marker` 只要�
 结果返回的 `markerRef`。
 `relationId` 只接受唯一非空 Relation 稳定 ID；身份损坏时改用 `relations` 返回的
 `relationRef`，也可直接使用 `validate` 问题中的引用。
-`traceId` 只接受唯一 Imported Trace 稳定 ID；重复时改用 `validate` 或完整 `inspect`
-返回的 `traceRef`。`repair-trace-identity` 与 `repair-trace-reference` 必须使用快照引用；
-`repair-trace-mapping` 还需要精确 `laneId` 映射键。
+
 
 当前 operation：
 
@@ -502,13 +466,10 @@ Marker 名称与几何问题使用同一门禁；普通 `update-marker` 只要�
 | `clear-event-cycle` | `eventId` | 无 | 仅清除 `validate` 明确标为不一致的 Event cycle；保持当前时刻、ClockDomain、波形与 Relation |
 | `repair-event-clock` | `eventId` | 无 | 仅修复 `validate` 明确标为可恢复的 Event ClockDomain 悬空引用；优先采用 Lane 的唯一有效时钟 |
 | `repair-relation-clock` | `relationId` | 无 | 仅修复 `validate` 明确标为可恢复的 Relation ClockDomain 悬空引用；采用两端唯一共同时钟或清除无时钟引用 |
-| `repair-trace-identity` | `traceRef` | `newId` | 修复空或重复 Imported Trace ID；默认确定性生成唯一 ID，只修改所选快照的身份 |
-| `repair-trace-reference` | `traceRef`，以及 `path`/`format` 至少一项 | 无 | 修复空 Trace 路径或未知格式；最终引用必须完整有效，不检查文件系统或猜测格式 |
-| `repair-trace-mapping` | `traceId` 或 `traceRef`，以及 `laneId` | 无 | 删除 `validate` 已证明无法指向 Lane 或 Actual ID 为空的单条 Trace 映射；不猜测外部信号 |
 | `repair-lane-clock` | `laneId` | 无 | 仅修复 `validate` 明确标为可恢复的 Lane ClockDomain 引用；普通 Lane 清除缺失引用，Clock Lane 只采用工程唯一时钟 |
 | `repair-lane-group` | `laneId` | 无 | 仅清除 `validate` 明确标为无效的 Lane Group 引用；不选择或创建替代 Group |
 | `delete-event` | `eventId` | 无 | 仅删除 `validate` 明确标为可删除且稳定 ID 唯一的 Event，并同步清理关联波形与 Relation |
-| `delete-signal` | `laneId` | 无 | 删除信号并执行 Event、Relation 与 trace mapping 依赖清理 |
+| `delete-signal` | `laneId` | 无 | 删除信号并执行 Event 与 Relation 依赖清理 |
 | `move-signal` | `laneId`，以及一个位置字段 | 无 | 按索引或相邻稳定 ID 重排信号 |
 | `update-signal` | `laneId`，至少一个属性 | 见下文 | 修改信号常用属性 |
 | `update-clock` | `clockId`，至少一个属性 | 见下文 | 修改时钟域并重定时周期事件 |
@@ -652,7 +613,7 @@ Enum 映射替换会按修改后的位宽和有符号属性重新校验全部值
 
 复制 Clock 时会克隆周期、相位、占空比、有效边沿、复位关系和扩展属性，并创建独立
 ClockDomain；可用 `newClockId` 固定其身份。普通信号继续关联原 ClockDomain，且不能使用
-`newClockId`。Event、Relation 与 imported trace mapping 不随副本复制，避免把新信号误接入
+`newClockId`。Event 与 Relation 不随副本复制，避免把新信号误接入
 既有行为约束；报告明确返回三个 `copied*Count=0`、Segment 数量、最终位置、颜色、分组和
 ClockDomain 身份。Group 不能通过该 operation 复制。
 
@@ -846,64 +807,6 @@ Relation ClockDomain 悬空且问题公开安全动作时只传回 Relation ID�
 }
 ```
 
-Imported Trace ID 为空或重复时，可直接回传对应问题中的 `traceRef`。省略 `newId` 会生成
-确定性唯一 ID；若调用方已有稳定命名规则，可显式提供 `newId`：
-
-```json
-{
-  "schema": "wave-workbench.operations/v1",
-  "scenarioId": "scenario-handshake",
-  "operations": [
-    {
-      "op": "repair-trace-identity",
-      "traceRef": "trace-ref-v1:1:<sha256>"
-    }
-  ]
-}
-```
-
-操作报告返回旧/新 ID、索引、修复前后引用、原 ID 匹配数和是否自动生成。修复后旧
-`traceRef` 必然失效；应使用报告中的新引用或新 ID 串联后续操作。
-
-Imported Trace 的路径为空或格式未知时，回传同一问题中的 `traceRef`，并显式补齐引用：
-
-```json
-{
-  "schema": "wave-workbench.operations/v1",
-  "scenarioId": "scenario-handshake",
-  "operations": [
-    {
-      "op": "repair-trace-reference",
-      "traceRef": "trace-ref-v1:0:<sha256>",
-      "path": "traces/handshake_actual.vcd",
-      "format": "vcd"
-    }
-  ]
-}
-```
-
-若问题同时包含 `empty-path` 与 `unsupported-format`，只修复其中一项会原子拒绝。操作报告
-返回旧/新路径、格式、引用、`changedProperties` 和修复前后上下文；新引用可用于后续映射修复。
-
-Imported Trace 映射指向已删除 Lane 时，可直接回传问题中的 `traceRef` 和映射键：
-
-```json
-{
-  "schema": "wave-workbench.operations/v1",
-  "scenarioId": "scenario-handshake",
-  "operations": [
-    {
-      "op": "repair-trace-mapping",
-      "traceRef": "trace-ref-v1:0:<sha256>",
-      "laneId": "lane-removed"
-    }
-  ]
-}
-```
-
-如果 `traceContext.traceIdMatchCount=1`，也可使用 `traceId`；操作成功后报告删除映射数、
-修复前上下文和剩余映射数。健康映射、已变化的 `traceRef` 或不存在的映射键均原子拒绝。
-
 `add-relation` 的源端必须同时提供 `sourceLaneId` 与
 `sourceAtTick`/`sourceAt` 二选一，目标端同理使用 `targetLaneId` 与
 `targetAtTick`/`targetAt`。最小和最大延迟分别三选一：
@@ -1096,7 +999,7 @@ Get-Content .\operations.json -Raw |
 
 `apply` 的 warning 不阻止输出；error 受上述非退化门禁约束。operation 本身的语法、范围、
 类型、依赖和模型不变量始终是硬性约束。损坏工程可按
-`relationRef`/`markerRef`/`traceRef` 分步修复，
+`relationRef`/`markerRef` 分步修复，
 每一步都必须使错误集合缩小或完成一个不增加任何 error 的显式恢复动作；最终以
 `validation.valid=true` 和 `validationGuard.reason=valid-candidate` 确认恢复完成。
 

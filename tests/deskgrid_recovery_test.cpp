@@ -1,4 +1,5 @@
 #include "main_window.h"
+#include "wave_canvas.h"
 #include "wave/project_io.h"
 
 #include <QApplication>
@@ -55,7 +56,7 @@ std::unique_ptr<wave::MainWindow> openProject(const QString& path, const QString
     auto loaded = wave::loadProjectFile(selected);
     if (!loaded.ok() || loaded.project->scenarios.empty()) return {};
     auto window = std::make_unique<wave::MainWindow>(
-        std::move(*loaded.project), selected, nullptr, std::nullopt, false, QString{}, node);
+        std::move(*loaded.project), selected, nullptr, std::nullopt, node);
     window->show();
     return window;
 }
@@ -94,6 +95,40 @@ public:
     DeskGridRecoveryTest(const QString& path, bool writer) : path_(path), writer_(writer) {}
 
 private slots:
+    void residentNodeViews()
+    {
+        if (writer_) return;
+        const auto project = wave::makeDemonstrationProject();
+        wave::MainWindow a(project, path_, nullptr, std::nullopt, nodeA);
+        wave::MainWindow b(project, path_, nullptr, std::nullopt, nodeB);
+        auto* first = a.findChild<wave::WaveCanvas*>("WaveCanvas");
+        auto* second = b.findChild<wave::WaveCanvas*>("WaveCanvas");
+        QVERIFY(first && second);
+        for (auto* window : {&a, &b}) {
+            window->resize(1200, 700);
+            window->show();
+        }
+        QCoreApplication::processEvents();
+        first->goToTick(25'000);
+        second->goToTick(105'000);
+        QVERIFY(first->setVisibleTimeRange(10'000, 40'000));
+        QVERIFY(second->setVisibleTimeRange(90'000, 125'000));
+        const auto viewA = a.presentationState();
+        const auto viewB = b.presentationState();
+        QCOMPARE(viewA.value("cursor").toString(), QStringLiteral("25000"));
+        QCOMPARE(viewB.value("cursor").toString(), QStringLiteral("105000"));
+        QVERIFY(viewA.value("start") != viewB.value("start"));
+        for (int cycle = 0; cycle < 3; ++cycle) {
+            a.hide(); b.show();
+            QCoreApplication::processEvents();
+            QCOMPARE(b.presentationState(), viewB);
+            b.hide(); a.show();
+            QCoreApplication::processEvents();
+            QCOMPARE(a.presentationState(), viewA);
+        }
+        qInfo() << "Resident drawing views" << viewA << viewB;
+    }
+
     void sameProjectAcrossRestarts()
     {
         if (writer_) {

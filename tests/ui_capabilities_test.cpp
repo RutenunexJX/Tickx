@@ -328,55 +328,6 @@ private slots:
         QVERIFY(!menu->isPopupAnimating()); QTest::keyClicks(editor, "1010");
         QCOMPARE(editor->text(), QStringLiteral("1010")); menu->hide();
     }
-    void simulationDrawersPreserveData()
-    {
-        QSettings{}.remove("waveWorkbench/simulation-layout/v1");
-        wave::MainWindow window(wave::makeDemonstrationProject(), {}, nullptr, {}, true);
-        window.show(); QTest::qWait(150);
-        const auto serialized = wave::serializeProject(window.project());
-        auto* panel = window.findChild<ElaDrawerArea*>("SimulationActualPanel");
-        auto* split = window.findChild<QSplitter*>("SimulationResultSplitter");
-        auto* canvas = window.findChild<wave::WaveCanvas*>();
-        QVERIFY(panel && split && canvas); QVERIFY(panel->getIsExpand());
-        const QPointer<wave::WaveCanvas> original = canvas;
-        EventCounter counter(&window);
-        qint64 peak = 0; double preparation = 0; double dispatch = 0;
-        for (int i = 0; i < 8; ++i) {
-            QElapsedTimer call; call.start(); panel->setExpanded(false);
-            dispatch = std::max(dispatch, call.nsecsElapsed() / 1e6);
-            peak = std::max(peak, panel->drawerSnapshotBytes());
-            preparation = std::max(preparation, panel->drawerPreparationMs());
-            QTest::qWait(25); panel->setExpanded(true); QTest::qWait(25);
-        }
-        panel->setExpanded(false); panel->finishDrawerAnimation();
-        QTest::qWait(20); QVERIFY(!panel->getIsExpand());
-        QCOMPARE(panel->maximumHeight(), panel->getHeaderHeight());
-        auto* label = panel->findChild<QLabel*>("SimulationActualPanelLabel"); QVERIFY(label);
-        QTest::keyClick(label->parentWidget(), Qt::Key_Space); QVERIFY(panel->getIsExpand());
-        panel->finishDrawerAnimation(); QCOMPARE(panel->drawerSnapshotBytes(), 0);
-        panel->setExpanded(false); window.hide();
-        QVERIFY(!panel->isDrawerAnimating()); QCOMPARE(panel->drawerSnapshotBytes(), 0);
-        window.show(); panel->setExpanded(true, false);
-        QVERIFY(original); QCOMPARE(original.data(), window.findChild<wave::WaveCanvas*>());
-        QCOMPARE(wave::serializeProject(window.project()), serialized);
-        QVERIFY(peak > 0 && peak <= 32 * 1024 * 1024);
-        qInfo().noquote() << "DRAWER_PERFORMANCE" << QJsonDocument(QJsonObject{
-            {"peakSnapshotBytes", peak}, {"preparationMaxMs", preparation},
-            {"dispatchMaxMs", dispatch}, {"paints", counter.paints},
-            {"layoutRequests", counter.layouts}}).toJson(QJsonDocument::Compact);
-        const auto oldMotion = qApp->property("waveworkbench.reducedMotion");
-        const auto restore = qScopeGuard([oldMotion] { qApp->setProperty("waveworkbench.reducedMotion", oldMotion); });
-        qApp->setProperty("waveworkbench.reducedMotion", true);
-        panel->setExpanded(false); QVERIFY(!panel->isDrawerAnimating());
-        QCOMPARE(panel->drawerSnapshotBytes(), 0);
-        QMetaObject::invokeMethod(split, "splitterMoved", Q_ARG(int, 350), Q_ARG(int, 1));
-        const auto state = split->saveState();
-        wave::MainWindow restored(wave::makeDemonstrationProject(), {}, nullptr, {}, true);
-        restored.show(); QTest::qWait(50);
-        QVERIFY(!restored.findChild<ElaDrawerArea*>("SimulationActualPanel")->getIsExpand());
-        QVERIFY(!QSettings{}.value("waveWorkbench/simulation-layout/v1/SimulationResultSplitter").toByteArray().isEmpty());
-        Q_UNUSED(state);
-    }
     void browsingPerformance()
     {
         QMainWindow window;
@@ -405,7 +356,6 @@ private slots:
                 table->setItem(row, col, new QTableWidgetItem(QString::number(row * 4 + col)));
         tabs->addTab(table, QStringLiteral("Expected / Actual"));
         tabs->addTab(new QWidget, QStringLiteral("Checks"));
-        tabs->addTab(new QWidget, QStringLiteral("Batch"));
         window.resize(1200, 800); window.show();
         QTest::qWait(250);
         EventCounter counter(&window);

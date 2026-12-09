@@ -415,12 +415,10 @@ std::optional<bool> expectedValueEquals(
     }
     const auto sampledBits = laneValueBits(
         lane,
-        *sampled,
-        LaneValueEncoding::ProjectLiteral);
+        *sampled);
     const auto literalBits = laneValueBits(
         lane,
-        literalValidation.normalizedValue,
-        LaneValueEncoding::ProjectLiteral);
+        literalValidation.normalizedValue);
     if (!sampledBits || !literalBits) {
         error = "lane '" + lane.name + "' contains a value that cannot be normalized";
         return std::nullopt;

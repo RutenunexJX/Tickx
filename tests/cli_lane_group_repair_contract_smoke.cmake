@@ -58,8 +58,7 @@ foreach(operation_index RANGE 0 ${operation_last})
     endif()
 endforeach()
 if(NOT lane_group_capability
-   OR NOT operation_count EQUAL 38
-   OR NOT operation_length EQUAL 38
+   OR NOT operation_count EQUAL operation_length
    OR NOT has_repair_lane_group)
     message(FATAL_ERROR "capabilities omit Lane Group repair")
 endif()

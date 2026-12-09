@@ -1,8 +1,6 @@
 #pragma once
 
 #include "wave/model.h"
-#include "wave/module_manifest.h"
-#include "wave/stimulus_scenario.h"
 
 #include <QByteArray>
 #include <QString>
@@ -83,7 +81,6 @@ struct LaunchRequest {
     QString laneId;
     QString markerId;
     std::optional<Tick> tick;
-    bool compareMode{false};
 };
 
 struct LaunchRequestResult {

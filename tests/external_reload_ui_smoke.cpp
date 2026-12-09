@@ -210,7 +210,7 @@ int main(int argc, char* argv[])
     QTest::qWait(100);
 
     auto* canvas = window.findChild<wave::WaveCanvas*>(
-        QStringLiteral("StimulusCanvas"));
+        QStringLiteral("WaveCanvas"));
     auto* selector = window.findChild<QComboBox*>(
         QStringLiteral("WaveformSelector"));
     auto* watcher = window.findChild<QFileSystemWatcher*>(

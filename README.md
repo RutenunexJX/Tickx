@@ -2,27 +2,21 @@
 
 源码仓库：[RutenunexJX/Tickx](https://github.com/RutenunexJX/Tickx)。
 
-当前版本为 `v0.15.17`。
+当前版本为 `v0.16.0`。
 
-0.15.17 修复边沿容差漏报额外脉冲、采样范围外的检查误通过，以及同名场景覆盖对比报告的问题。SVG 和 PNG 成对导出中断后，重试会恢复一致的文件对，并提示处理手工修改冲突。批量仿真按场景记录检查结果，长时间轴预览与高位时间戳定位也已修正。
+0.16.0 移除了桌面、命令行和 SDK 的仿真、录波导入及结果比对功能。旧工程中的绘图仍可编辑和保存，打开工程无需读取外部录波文件。
 
-0.15.16 将仿真运行与重跑合并为同一按钮。选择信号后可直接新建分组。总线和枚举片段的前后复制统一放在画布右键菜单，支持落点预览和撤销。
+SVG 和 PNG 成对导出支持中断恢复，长时间轴及高位 tick 可定位。
 
-0.15.15 加快 VCD 导入、FST 按需加载和游标读值。追加信号时保留已平移或缩放的视窗，深度缩放后可准确定位波形差异。
+0.15.16 起，选择信号后可直接新建分组。总线和枚举片段的前后复制统一放在画布右键菜单，支持落点预览和撤销。
 
 恢复草稿后保存时会检查原工程是否已被外部修改。不同场景的导出文件名发生冲突时会保留两组图片。无法在工程刻度内表达高低电平的时钟会给出诊断。
 
-0.15.14 加快大型工程的读写与编辑、CSV 和 VCD 导入后的信号映射、校验与比对、仿真边沿检查，以及 SVG 和 PNG 图片导出。
-
-0.15.13 支持带 UTF-8 BOM 的 CSV 波形。生成图片时若发现同一场景留下的旧版导出文件，会提示选择新目录；显式使用 `--images-only` 可在原目录更新 SVG 和 PNG。
+若导出目录内已有同一场景的旧版产物，可用 `--images-only` 更新两张图片。
 
 0.15.12 移除通用新增通道、通道／分组属性和隐藏选中信号操作，包括对应的右键与双击入口。画布可分别新增时钟、位信号和总线，也可恢复旧工程中已隐藏的项目。
 
 0.15.11 将波形导出统一为 SVG 和 PNG，两种图片均使用编辑器当前选中的样式，覆盖全部 10 套预设。DeskGrid 鱼骨节点可打开完整 Tickx，并按节点隔离工程恢复草稿。
-
-0.15.9 保留 trace 路径身份和完整时间范围，修复结果重开与时间区间处理。
-
-0.15.7 修复 VCD 同行及跨行变化记录丢失，并保留末尾时间戳定义的稳定区间；保持别名、时间换算、取消及 CSV 既有语义。
 
 0.15.6 复用波形分组查询索引，降低大型分组文档的模型采用、刷新及折叠展开开销；保持显示、编辑与文件格式。
 
@@ -38,90 +32,9 @@
 方形或梯形边缘；dont-care、reserved、gated、disabled、X/Z 保留各自画法。
 预览不会修改当前工程，点击 OK 后应用，Cancel 放弃，应用后支持撤销和重做。
 
-Tickx 是 WaveWorkbench 的新名称，桌面程序为 `Tickx.exe`。设置和恢复数据继续使用原来的
-`WaveWorkbench / Wave Workbench` 存储身份；工程格式、`wave-*` CLI、环境变量、URI、
-协议标识，以及 `wavewidgets.dll` / `WaveWorkbenchEla.dll` 的名称和接口保持兼容。
+Tickx 是数字时序图编辑器。桌面、CLI 及嵌入控件共用工程模型。可绘制时钟、位信号、总线和枚举，添加阶段标记与时序关系，在多个场景间切换，并按当前样式导出 SVG 和 PNG。
 
-Tickx 是用于 FPGA 数字时序设计与验证场景编排的独立桌面应用。工程中的
-`Project`、`Scenario`、`Lane`、`Segment`、`Event`、`Relation` 是唯一事实源；画布、
-步骤表和后续生成文件均为该模型的视图或派生产物。
-
-当前版本已完成阶段 1 至阶段 6 及后续交互迭代。桌面端现收敛为单一波形画布，不再创建
-Project、Inspector、Scenario Dock 或模式切换栏。它提供整数 tick
-时间模型、clock/bit/bus/enum/transaction/event/group lane、自绘可滚动画布、光标锚定
-缩放、多 lane 框选、区间绘制、时钟局部门控/禁用、时钟参数编辑与周期
-事件重定时、信号与分组的创建、重命名、显示重排与事务化删除、复制/粘贴、撤销/重做、
-Event/Segment 双向同步、Marker、Relation、版本化 JSON 工程安全保存与迁移、包含未命名工程的后台恢复快照，
-以及使用编辑器当前样式的 SVG 和 PNG 波形图导出。VCD/FST/CSV 导入、报告生成及跨应用桥接能力保留在独立 CLI 和领域模块中；嵌入式
-Simulation Result 工作区直接复用同一比较领域模块。验收证据见
-[PLAN.md](PLAN.md)。
-
-Module Manifest v4 可携带目标模块依赖闭包中的 unresolved module 实例及其参数、
-端口关联。结果工具栏通过 `Stubs (selected/total)` 显式选择可支持项；默认不选择时，
-runner 在调用工具链前拒绝运行。选择后只生成无行为的 input-only 被动 stub，并将选择、
-生成文件和构建指纹纳入 session 与运行证据。interface、program、语法不完整及关联方式
-不兼容的依赖不会被静默处理。
-
-Tickx 提供的 Simulation Result 组件在 Actual 区域提供内部信号层级浏览器。
-VCD scope 按原始组件构建实例树，支持搜索、scope 级复选和单信号复选；复选结果直接控制
-Actual 波形可见集合。初次打开优先显示场景已映射的端口与 observation，其他内部信号由用户
-按需加入。Verilator harness 追踪 99 层层级，并启用 struct 与下划线信号追踪；这不改变
-Stimulus Scenario、Module Manifest 或 `wavewidgets` v1 C ABI。
-
-FST 通过随应用分发的 Wellen 0.25.6 辅助程序读取。打开文件时只建立 scope、信号、位宽与
-时间范围元数据；transition 优先为映射信号加载，无映射时使用最多 32 个信号的有界初始集，
-其后仅在用户勾选时按最多 64 个一批加载。取消、文件
-身份和 generation 检查会阻止旧批次覆盖当前 trace；`wavewidgets` 仅在辅助程序与共享库
-相邻时声明 `on-demand-fst-trace/v1`，VCD/CSV 路径不依赖该辅助程序。
-
-输出 watch lane 可直接绘制期望区间。Simulation Result 的 Compare 动作只比较具有期望区间
-的输出，按完整 lane 身份过滤实际 trace，并在期望画布、实际波形和差异表中
-同步标出不一致区间；单击差异会同时定位期望 lane 与实际 signal。Stimulus Scenario v5 以
-`expectedSegments` 持久化该意图，且运行计划仍只消费 `segments`，期望值不会被驱动进 DUT。
-
-Review 区域还提供轻量 trace 检查：指定时刻取值、区间稳定性，以及源边沿到目标边沿的
-响应窗口。检查定义随 Stimulus Scenario v5 保存并在端口安全迁移时同步重映射；检查结果
-只由当前 Actual TraceIndex 计算，场景或 trace 变化后立即失效，不写回工程或场景文件。
-
-Simulation Result 工具栏的 `Run all (N)` 会按存储顺序串行运行当前模块的全部场景。Batch
-页分别显示仿真状态、Checks 和波形比较结果，以及诊断、模型构建或缓存来源和耗时。检查和比较
-在对该场景的结果波形执行相应操作前显示 `Not run`。单项仿真失败
-不会阻止后续场景，Stop 会取消当前项及剩余队列。每项使用独立结果文件并共享已有构建缓存，
-点击成功行可切换到该场景的 Actual 波形。批量结果是运行期派生状态，场景编辑或单独重跑后
-立即失效，不进入 Stimulus Scenario 或 simulation session schema。
-
-Module Manifest v5 为端口和内部 observation 携带稳定语义身份、声明位置及 Slang 关系
-提供的 driver 位置。接入该契约的宿主可将 Actual 波形或层级树中的映射信号跳转到声明或
-具体 driver，也可将源码中的信号定位到对应 Actual 行；宿主须显式连接导航请求。匹配优先使用语义身份，
-仅在身份缺失时使用便携源码位置，未映射或歧义信号不会按名称猜测。共享工作区以
-`result-source-navigation/v1` 声明该能力，`wavewidgets` C ABI 与 workspace contract
-仍保持 v1。
-
-Module Manifest 中的多个语义时钟候选会分别导入为独立 ClockDomain，不再因候选数大于一而
-全部放弃。Simulation Result 工具栏直接显示 `Clocks (N)`，可逐个编辑周期、相位、占空比和
-有效边沿；`Timing` 可在关联时钟网格与 1 tick 异步编辑之间切换。运行计划分别驱动每个时钟，
-并保留任意 tick 的普通输入事件。仅修改时钟或异步刺激会复用已编译模型。
-
-Module Manifest v3 将 packed struct、固定 unpacked array 和显式 modport interface 输入
-展开为分组的可编辑 leaf lane。每个 leaf 保留 Slang selector、类型、方向和稳定 trace 名；
-runner 生成 wrapper 重建原始端口，Stimulus Scenario v5 可在结构化根重命名后安全迁移既有
-激励。当前 interface 范围限于无构造端口且显式指定 modport 的类型，`inout/ref`、动态数组
-及宽度超过 64 bit 的 leaf 会给出明确诊断。
-
-当前 ZeroSlack 已移除旧 Wave Preview / Wave Simulation insight 页面；其 TB 驱动的 Questa
-仿真与 Tickx 组件独立。以下接口说明 Tickx 可供宿主接入的能力，不表示 ZeroSlack 当前部署了
-嵌入工作区。Tickx 独立应用、CLI 与版本化 `wavewidgets` C ABI 均保留，协议中的
-ZeroSlack 名称作为兼容标识继续使用。
-
-Tickx 当前兼容 Module Manifest v1-v5；v2 可携带选中 `always` 的观察范围和内部信号
-access path，v3 增加结构化输入 leaf 契约，v4 增加 unresolved dependency，v5 增加结果与
-源码导航元数据。构建或运行诊断可携带源码文件、行、列，由接入的宿主决定呈现和跳转方式。
-
-同一共享库还提供 `wave-workbench.waveform-view/v1` 轻量控件。宿主通过严格的
-`wave-preview/v1` payload 提交 Symbolic Preview 或 Simulated Result；控件支持 generation
-全量替换、稳定 lane/cursor 状态、源码跳转、full/compact 密度及 system/light/dark 主题，
-但不解析 RTL 或启动仿真。接口见
-[docs/wave-preview-v1.md](docs/wave-preview-v1.md)。
+桌面设置和恢复数据仍使用 `WaveWorkbench / Wave Workbench`。DeskGrid 鱼骨节点通过受管进程打开完整应用。ZeroSlack 的 Wave block 调用 [波形编辑器](docs/wave-editor-v1.md)，历史波形快照通过 [静态预览](docs/wave-preview-v1.md) 呈现。
 
 ## 通用界面与主题
 
@@ -145,9 +58,6 @@ dont-care、reserved、gated、disabled、X/Z 等特殊波形保留各自的轮�
 - CMake 3.24 或更高版本。
 - 支持 C++20 的编译器。
 - Ninja。
-- Rust stable 与 Cargo（默认启用 Wellen FST reader；不需要 FST 时可配置
-  `-DWAVEWORKBENCH_ENABLE_WELLEN=OFF`）。
-
 当前验证环境为 Qt Creator 18.0.2、Qt 6.10.2、G++ 13.1.0、GDB 11.2、
 CMake 3.30.5、Ninja 1.12.1。
 
@@ -168,9 +78,6 @@ E:\QT6\Tools\CMake_64\bin\ctest.exe --test-dir build --output-on-failure
 `ctest --test-dir build -R '^wave-group-canvas-benchmark$' -V`。
 耗时的 `large-group`、`large-flat` 场景需显式传给
 `build/tests/wave-group-canvas-benchmark.exe`；补充注册不要求执行全量性能测试。
-时间换算、另存为及对齐回归可单独用
-`ctest --test-dir build -R '^wave-trace-session-regression-test$' --output-on-failure` 运行。
-
 ### Qt Creator
 
 仓库提供 `Qt Creator - Debug` 和 `Qt Creator - Release` CMake presets。使用 Qt Creator
@@ -190,7 +97,7 @@ E:\QT6\Tools\CMake_64\bin\ctest.exe --test-dir build --output-on-failure
 .\build\Tickx.exe .\examples\handshake\project.wave.json
 ```
 
-从工程生成 HDL、Python 和图形派生产物：
+从工程导出 SVG 和 PNG 波形图：
 
 ```powershell
 .\build\wave-generate.exe .\examples\handshake\project.wave.json `
@@ -203,19 +110,6 @@ E:\QT6\Tools\CMake_64\bin\ctest.exe --test-dir build --output-on-failure
 桌面 File → Export 和 `wave-generate` 每次生成一张 SVG 矢量图和一张 PNG 位图。两者使用同一套波形绘制代码，支持编辑器的 10 套预设和单信号样式覆盖。桌面导出使用当前编辑中的工程和画布的明暗配色，命令行使用已保存的工程和运行时配色。
 桌面可以导出全场景、当前选区或指定时间范围，并设置宽度、PNG DPI，以及关系、标记和注释的可见性。
 
-无界面执行 Expected/Actual 对比：
-
-```powershell
-.\build\wave-compare.exe .\examples\handshake\project.wave.json `
-  .\examples\handshake\compare --edge-tolerance-tick=5000
-```
-
-可选参数包括 X 规则、bus mask、时间窗口、relation-only 和
-`--fail-on-difference`。多 Scenario 工程必须用 `--scenario=<稳定 ID 或唯一名称>` 明确
-目标。边沿容差按转换方向逐个匹配，多余或缺失的脉冲仍报告差异。
-命令回显场景名称、ID 和 JSON、CSV、HTML 三份报告的路径。当同名报告属于其他场景或来源无法确认时，
-新报告使用带工程与场景标识摘要的文件名，原报告仍可读取。
-
 跨应用文件接口：
 
 ```powershell
@@ -227,7 +121,7 @@ E:\QT6\Tools\CMake_64\bin\ctest.exe --test-dir build --output-on-failure
 
 `import-signals` 与 `pinloom-entry` 在多 Scenario 工程中同样要求尾随
 `--scenario=<稳定 ID 或唯一名称>`；`describe` 与 `link-frame` 仍是工程级操作，且
-workspace manifest 的 Generate/Compare 命令模板会公开该选择器。
+workspace manifest 的 Generate 命令模板会公开该选择器。
 
 契约见 [docs/integration-contracts.md](docs/integration-contracts.md)。
 
@@ -236,9 +130,8 @@ workspace manifest 的 Generate/Compare 命令模板会公开该选择器。
 ```powershell
 .\build\wave-cli.exe capabilities --pretty
 .\build\wave-cli.exe generate .\examples\handshake\project.wave.json .\generated
-.\build\wave-cli.exe compare .\examples\handshake\project.wave.json .\compare
 .\build\wave-cli.exe bridge describe project.wave.json workspace.json
-.\build\wave-cli.exe new .\stimulus "--name=Handshake stimulus" `
+.\build\wave-cli.exe new .\drawing "--name=Handshake drawing" `
   "--duration=80 ns" --operations=.\tests\fixtures\cli-new-operations.json --pretty
 .\build\wave-cli.exe inspect .\examples\handshake\project.wave.json --summary --pretty
 .\build\wave-cli.exe signals .\examples\handshake\project.wave.json `
@@ -261,7 +154,7 @@ workspace manifest 的 Generate/Compare 命令模板会公开该选择器。
 ```
 
 `wave-cli capabilities` 无需工程即可让宿主机器读取命令、operation、选择器、时间和值域能力。
-`generate`、`compare` 与 `bridge` 是对同目录旧工具的兼容适配器，旧入口继续有效；兼容适配器保留
+`generate` 与 `bridge` 是对同目录旧工具的兼容适配器，旧入口继续有效；兼容适配器保留
 旧工具的文本输出和退出码，并在 capabilities 的 `compatibilityCommands` 中明确标记为非结构化输出。便携包的最小操作示例和
 运行顺序见 [docs/cli-quick-start.md](docs/cli-quick-start.md)。
 能力文档同时公开 Draft 2020-12 JSON Schema 相对引用，以及每个 operation 的必填/可选字段、幂等性、
@@ -299,12 +192,9 @@ src/
   waveedit/      显式 command、undo/redo
   wavevalidate/  场景与关系验证、可定位诊断
   wavegenerate/  编辑器与图片导出共用的样式、波形绘制和 SVG/PNG 输出
-  waveimport/    标准 VCD/CSV 解析、只读 trace 索引、映射和时间对齐
-  wavefst/       Wellen FST 元数据与按信号 transition 加载边界
-  wavecompare/   区间比较规则、first mismatch、关系比较和报告生成
   waveintegration/  ZeroSlack、Private Frame、Pinloom 文件与 URI 契约
   waveautomation/  可嵌入的机器可读 inspect、validate 与原子编辑 API
-  cli/           wave-cli、wave-generate、wave-compare、wave-bridge 命令
+  cli/           wave-cli、wave-generate、wave-bridge 命令
   app/           Qt Widgets 主窗口和 QAbstractScrollArea 自绘画布
 tests/           核心与应用启动自动化测试
 examples/        可移动的示例工程目录
@@ -321,8 +211,6 @@ docs/            工程格式等说明
 
 ```text
 project.wave.json
-traces/
-generated/
 exports/
 ```
 
@@ -334,9 +222,6 @@ exports/
 Run the configured CTest suite for the build being released. Current contracts are covered by model,
 automation, ABI, external-reload and UI tests. Historical round-by-round results are available in Git;
 they are not evidence of a test run against today's checkout.
-Generated-driver tests compile the
-emitted C++ with controlled Verilator API substitutes and do not replace a real HDL simulation run.
-
 
 ## Suite application protocol
 
@@ -344,7 +229,7 @@ Tickx provides `wave://project?...` resources through
 `suite-app/v1`, exposes `wave.project.open`, and publishes the
 `wave.waveform` Surface. The Surface uses native mode with ABI version 1,
 library `wavewidgets`, and factory
-`wavewidgets_create_simulation_workspace_v1`; external application opening is
+`wavewidgets_create_project_editor_v1`; external application opening is
 always declared as the fallback.
 
 The adapter delegates project parsing and opening to the existing Wave model
@@ -355,9 +240,6 @@ unchanged.
 
 ## 当前限制
 
-- FST 当前只加载数字 bit-vector 信号；analog/string 等 Wellen 值类型会被跳过并给出诊断。
-  读取器必须与应用或 `wavewidgets` 位于同一目录，详细规模门禁与归属见
-  [docs/fst-reader.md](docs/fst-reader.md)。
 - `+ CLK` / `+ BIT` / `+ BUS` 仍位于信号列表末尾；长列表滚动时常驻或粘性添加入口尚未交付。
 
 

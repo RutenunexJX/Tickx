@@ -683,68 +683,6 @@ std::optional<ClockDomain> clockFromJson(const QJsonValue& value, QString& error
     return clock;
 }
 
-QJsonObject traceToJson(const ImportedTrace& trace)
-{
-    QJsonObject object;
-    applyExtensions(object, trace.extensions);
-    object.insert(QStringLiteral("id"), qString(trace.id));
-    object.insert(QStringLiteral("path"), qString(trace.path));
-    object.insert(QStringLiteral("format"), qString(trace.format));
-    object.insert(QStringLiteral("offsetTick"), integerValue(trace.offset));
-    QJsonObject mapping;
-    for (const auto& [source, target] : trace.signalMapping) {
-        mapping.insert(qString(source), qString(target));
-    }
-    object.insert(QStringLiteral("signalMapping"), mapping);
-    return object;
-}
-
-std::optional<ImportedTrace> traceFromJson(const QJsonValue& value, QString& error)
-{
-    if (!value.isObject()) {
-        error = QStringLiteral("Imported trace must be an object");
-        return std::nullopt;
-    }
-    const auto object = value.toObject();
-    ImportedTrace trace;
-    trace.id = readString(object, QStringLiteral("id"), error);
-    if (!error.isEmpty()) return std::nullopt;
-    trace.path = readString(object, QStringLiteral("path"), error);
-    if (!error.isEmpty()) return std::nullopt;
-    trace.format = readString(object, QStringLiteral("format"), error);
-    if (!error.isEmpty()) return std::nullopt;
-    const auto offset = readInteger(
-        object.value(QStringLiteral("offsetTick")),
-        QStringLiteral("offsetTick"),
-        error,
-        false);
-    if (!error.isEmpty()) return std::nullopt;
-    trace.offset = offset.value_or(0);
-    const auto mappingValue = object.value(QStringLiteral("signalMapping"));
-    if (!mappingValue.isUndefined()) {
-        if (!mappingValue.isObject()) {
-            error = QStringLiteral("signalMapping must be an object");
-            return std::nullopt;
-        }
-        const auto mappingObject = mappingValue.toObject();
-        for (auto iterator = mappingObject.begin();
-             iterator != mappingObject.end();
-             ++iterator) {
-            if (!iterator.value().isString()) {
-                error = QStringLiteral("signalMapping values must be strings");
-                return std::nullopt;
-            }
-            trace.signalMapping.emplace(
-                stdString(iterator.key()),
-                stdString(iterator.value().toString()));
-        }
-    }
-    trace.extensions = captureExtensions(
-        object,
-        {"id", "path", "format", "offsetTick", "signalMapping"});
-    return trace;
-}
-
 QJsonObject resourceToJson(const LinkedResource& resource)
 {
     QJsonObject object;
@@ -902,9 +840,6 @@ QJsonObject projectToJson(const Project& project)
     QJsonArray scenarios;
     for (const auto& scenario : project.scenarios) scenarios.append(scenarioToJson(scenario));
     root.insert(QStringLiteral("scenarios"), scenarios);
-    QJsonArray traces;
-    for (const auto& trace : project.importedTraces) traces.append(traceToJson(trace));
-    root.insert(QStringLiteral("importedTraces"), traces);
     QJsonArray resources;
     for (const auto& resource : project.linkedResources) resources.append(resourceToJson(resource));
     root.insert(QStringLiteral("linkedResources"), resources);
@@ -965,7 +900,6 @@ std::optional<Project> projectFromJson(const QJsonObject& root, QString& error)
     };
     if (!readArray(QStringLiteral("clockDomains"), clockFromJson, project.clockDomains)
         || !readArray(QStringLiteral("scenarios"), scenarioFromJson, project.scenarios)
-        || !readArray(QStringLiteral("importedTraces"), traceFromJson, project.importedTraces)
         || !readArray(QStringLiteral("linkedResources"), resourceFromJson, project.linkedResources)) {
         return std::nullopt;
     }
@@ -977,7 +911,7 @@ std::optional<Project> projectFromJson(const QJsonObject& root, QString& error)
     project.extensions = captureExtensions(
         root,
         {"schemaVersion", "projectId", "name", "timebase", "clockDomains",
-         "scenarios", "importedTraces", "linkedResources", "exportSettings"});
+         "scenarios", "linkedResources", "exportSettings"});
     return project;
 }
 
@@ -1140,14 +1074,11 @@ bool saveProjectDirectory(
         return false;
     }
     const QDir projectDirectory(directoryPath);
-    for (const auto* child : {"traces", "generated", "exports"}) {
-        if (!projectDirectory.mkpath(QString::fromLatin1(child))) {
-            if (error) {
-                *error = QStringLiteral("Cannot create project subdirectory: %1")
-                             .arg(projectDirectory.filePath(QString::fromLatin1(child)));
-            }
-            return false;
-        }
+    const auto exports = QStringLiteral("exports");
+    if (!projectDirectory.mkpath(exports)) {
+        if (error)
+            *error = QStringLiteral("Cannot create project subdirectory: %1").arg(projectDirectory.filePath(exports));
+        return false;
     }
     return saveProjectFileAtomic(project, projectFilePath(directoryPath), error);
 }

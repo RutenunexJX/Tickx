@@ -630,7 +630,7 @@ bool WaveformView::replacePreviewPayload(const QByteArray& payload)
         QStringLiteral("%1 · %2 lanes · generation %3")
             .arg(data_->preview->mode == QLatin1String("symbolic")
                      ? QStringLiteral("Symbolic Preview")
-                     : QStringLiteral("Simulated Result"))
+                     : QStringLiteral("Waveform Preview"))
             .arg(data_->preview->lanes.size())
             .arg(data_->lastGeneration));
     updateScrollBars();
@@ -895,16 +895,7 @@ void WaveformView::setZoom(const double pixelsPerTick, const double anchorX)
 
 void WaveformView::updateAccessibleSummary()
 {
-    if (!data_->preview) {
-        setAccessibleDescription(data_->status);
-        return;
-    }
-    setAccessibleDescription(
-        QStringLiteral("%1 waveform, %2 lanes, generation %3. %4")
-            .arg(data_->preview->mode)
-            .arg(data_->preview->lanes.size())
-            .arg(data_->lastGeneration)
-            .arg(data_->status));
+    setAccessibleDescription(data_->status);
 }
 
 void WaveformView::paintEvent(QPaintEvent* event)
@@ -930,7 +921,7 @@ void WaveformView::paintEvent(QPaintEvent* event)
 
     const QString badge = data_->preview
         ? (data_->preview->mode == QLatin1String("symbolic")
-               ? tr("SYMBOLIC PREVIEW") : tr("SIMULATED RESULT"))
+               ? tr("SYMBOLIC PREVIEW") : tr("WAVEFORM PREVIEW"))
         : tr("WAVEFORM VIEW");
     painter.setFont(QFont(painter.font().family(), data_->compact ? 7 : 8,
                           QFont::DemiBold));

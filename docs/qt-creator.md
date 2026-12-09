@@ -72,11 +72,10 @@ Working directory:      <source>
 | 目标 | 类型 | 用途 |
 |---|---|---|
 | `Tickx` | GUI 可执行程序 | 主桌面应用，默认调试目标 |
-| `wave-generate` | CLI 可执行程序 | 生成 HDL、Python 和图形派生产物；多 Scenario 时使用 `--scenario` |
-| `wave-compare` | CLI 可执行程序 | 无界面 Expected/Actual 对比；多 Scenario 时使用 `--scenario` |
+| `wave-generate` | CLI 可执行程序 | 导出 SVG 和 PNG 波形图；多 Scenario 时使用 `--scenario` |
 | `wave-bridge` | CLI 可执行程序 | 跨应用文件与 URI 契约；Scenario 级子命令支持 `--scenario` |
-| `wave-cli` | CLI 可执行程序 | 机器可读 capabilities、new、signals、inspect、sample、window、edges、markers、relations、结构化 validate，以及整信号复制、安全 End 截断、完整 Group 生命周期、Enum、边沿 Relation/Marker 编辑、损坏波形/Event/身份、Event–Segment 关联、陈旧 cycle、悬空 Event/Lane/Relation ClockDomain、无效 Lane Group 与 Imported Trace 身份/源引用/映射恢复 |
-| `wave-tests` | 测试可执行程序 | 领域、生成、导入、Compare 和集成测试 |
+| `wave-cli` | CLI 可执行程序 | 机器可读 capabilities、new、signals、inspect、sample、window、edges、markers、relations、结构化 validate，以及整信号复制、安全 End 截断、完整 Group 生命周期、Enum、边沿 Relation/Marker 编辑、损坏波形/Event/身份、Event–Segment 关联、陈旧 cycle、悬空 Event/Lane/Relation ClockDomain、无效 Lane Group 的恢复 |
+| `wave-tests` | 测试可执行程序 | 领域、图片生成及集成测试 |
 | `test` | CMake/CTest 目标 | 运行已登记的完整测试集 |
 
 CLI 目标需要命令行参数，具体用法见根目录 `README.md`。调试主应用时应选择

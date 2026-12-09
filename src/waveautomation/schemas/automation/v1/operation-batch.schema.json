@@ -95,9 +95,6 @@
         { "$ref": "#/$defs/clear-event-cycle" },
         { "$ref": "#/$defs/repair-event-clock" },
         { "$ref": "#/$defs/repair-relation-clock" },
-        { "$ref": "#/$defs/repair-trace-identity" },
-        { "$ref": "#/$defs/repair-trace-reference" },
-        { "$ref": "#/$defs/repair-trace-mapping" },
         { "$ref": "#/$defs/repair-lane-clock" },
         { "$ref": "#/$defs/repair-lane-group" },
         { "$ref": "#/$defs/delete-event" },
@@ -446,40 +443,6 @@
       "properties": {
         "op": { "const": "repair-relation-clock" },
         "relationId": { "$ref": "#/$defs/nonEmptyString" }
-      },
-      "additionalProperties": false
-    },
-    "repair-trace-identity": {
-      "type": "object",
-      "required": ["op", "traceRef"],
-      "properties": {
-        "op": { "const": "repair-trace-identity" },
-        "traceRef": { "$ref": "#/$defs/nonEmptyString" },
-        "newId": { "$ref": "#/$defs/nonEmptyString" }
-      },
-      "additionalProperties": false
-    },
-    "repair-trace-reference": {
-      "type": "object",
-      "required": ["op", "traceRef"],
-      "minProperties": 3,
-      "properties": {
-        "op": { "const": "repair-trace-reference" },
-        "traceRef": { "$ref": "#/$defs/nonEmptyString" },
-        "path": { "$ref": "#/$defs/nonEmptyString" },
-        "format": { "$ref": "#/$defs/nonEmptyString" }
-      },
-      "additionalProperties": false
-    },
-    "repair-trace-mapping": {
-      "type": "object",
-      "required": ["op", "laneId"],
-      "minProperties": 3,
-      "properties": {
-        "op": { "const": "repair-trace-mapping" },
-        "traceId": { "$ref": "#/$defs/nonEmptyString" },
-        "traceRef": { "$ref": "#/$defs/nonEmptyString" },
-        "laneId": { "$ref": "#/$defs/nonEmptyString" }
       },
       "additionalProperties": false
     },

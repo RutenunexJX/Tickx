@@ -122,16 +122,6 @@ QFrame[waveNotice="information"] QLabel { color: @INFORMATION@; }
 QFrame[waveNotice="success"] QLabel { color: @SUCCESS@; }
 QFrame[waveNotice="warning"] QLabel { color: @WARNING@; }
 QFrame[waveNotice="error"] QLabel { color: @ERROR@; }
-QLabel#SimulationStateLabel {
-  min-height: @COMPACT_HEIGHT@px; border-radius: @RADIUS@px;
-  padding: 0 @NOTICE_PADDING@px; font-weight: 600;
-}
-QLabel#SimulationStateLabel[simulationState="ready"] { color: @MUTED@; background: @RAISED@; border: 1px solid @BORDER@; }
-QLabel#SimulationStateLabel[simulationState="compiling"],
-QLabel#SimulationStateLabel[simulationState="running"] { color: @INFORMATION@; background: @INFORMATION_SURFACE@; border: 1px solid @INFORMATION@; }
-QLabel#SimulationStateLabel[simulationState="current"] { color: @SUCCESS@; background: @SUCCESS_SURFACE@; border: 1px solid @SUCCESS@; }
-QLabel#SimulationStateLabel[simulationState="stale"] { color: @WARNING@; background: @WARNING_SURFACE@; border: 1px solid @WARNING@; }
-QLabel#SimulationStateLabel[simulationState="failed"] { color: @ERROR@; background: @ERROR_SURFACE@; border: 1px solid @ERROR@; }
 QSplitter::handle { background: @BORDER@; }
 QToolTip { color: @TEXT@; background: @RAISED@; border: 1px solid @BORDER@; padding: @SPACING@px; }
 )QSS");

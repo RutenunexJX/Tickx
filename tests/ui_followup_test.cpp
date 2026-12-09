@@ -1,7 +1,6 @@
 #include "main_window.h"
 #include "application_identity.h"
 #include "wave_canvas.h"
-#include "trace_canvas.h"
 #include "signal_style.h"
 #include "quick_waveform.h"
 #include "ui_controls.h"
@@ -341,60 +340,7 @@ private slots:
         QVERIFY(scenario==original);
     }
 
-    void traceEdgesFollowCanvasStyle_data() { canvasEdgesRenderConsistently_data(); }
 
-    void traceEdgesFollowCanvasStyle()
-    {
-        QFETCH(bool,sloped);
-        auto p=styleProject();
-        wave::SignalStyleSettings settings; settings.preset="engineering";
-        settings.edge=sloped ? "trapezoid" : "square"; settings.corners="sharp";
-        wave::storeSignalStyleSettings(p.extensions,settings);
-        wave::TraceIndex trace; trace.startTick=0; trace.endTick=200;
-        for (const auto width : {1,8,8,1}) {
-            wave::TraceSignal signal; signal.id=signal.fullName=std::to_string(trace.traceSignals.size());
-            signal.width=width;
-            signal.transitions=trace.traceSignals.size()==3 ? std::vector<wave::TraceTransition>{{0,"X"},{40,"Z"}}
-                : width==1 ? std::vector<wave::TraceTransition>{{0,"0"},{40,"1"},{100,"0"}}
-                : trace.traceSignals.size()==1 ? std::vector<wave::TraceTransition>{{0,"00010010"},{40,"0x35"}}
-                : std::vector<wave::TraceTransition>{{0,"00010010"},{40,"XXXXXXXX"},{120,"ZZZZZZZZ"}};
-            trace.traceSignals.push_back(std::move(signal));
-        }
-        wave::TraceCanvas canvas; canvas.resize(1180,300);
-        canvas.setTrace(&p,&p.scenarios.front(),&trace,nullptr); canvas.show();
-        QCoreApplication::processEvents(); canvas.fitTrace();
-        screenshot(&canvas,sloped ? "uniform-trace-trapezoid" : "uniform-trace-square");
-        const auto image=canvas.viewport()->grab().toImage();
-        const auto dpr=image.devicePixelRatio();
-        const auto edgeX=230+40.0*(canvas.viewport()->width()-242)/200;
-        const auto color=wave::waveformTheme(wave::waveformColorScheme(canvas.palette())).bit;
-        const auto strokeCenter=[&](int y) {
-            double total=0, weight=0;
-            for (int x=qFloor((edgeX-7)*dpr); x<=qCeil((edgeX+7)*dpr); ++x) {
-                const auto pixel=image.pixelColor(x,qRound(y*dpr));
-                const auto distance=std::abs(pixel.red()-color.red())+std::abs(pixel.green()-color.green())
-                    +std::abs(pixel.blue()-color.blue());
-                const auto amount=std::max(0.0,1-distance/100.0);
-                total+=x/dpr*amount; weight+=amount;
-            }
-            return weight ? total/weight : std::numeric_limits<double>::quiet_NaN();
-        };
-        const auto upper=strokeCenter(49), lower=strokeCenter(63);
-        QVERIFY(std::isfinite(upper)); QVERIFY(std::isfinite(lower));
-        if (sloped) QVERIFY(upper-lower>2);
-        else QVERIFY(std::abs(upper-lower)<.6);
-        const auto x=qRound((edgeX+2)*dpr);
-        QCOMPARE(image.pixelColor(x,qRound((34+44+11)*dpr))
-            == image.pixelColor(x,qRound((34+44+3)*dpr)),sloped);
-        settings.edge=sloped ? "square" : "trapezoid";
-        wave::storeSignalStyleSettings(p.extensions,settings); canvas.viewport()->update();
-        const auto changed=canvas.viewport()->grab().toImage();
-        for (const auto row : {2,3}) {
-            const QRect rect(qRound((edgeX+2)*dpr),qRound((34+row*44+2)*dpr),
-                qRound((canvas.viewport()->width()-edgeX-4)*dpr),qRound(40*dpr));
-            QVERIFY2(image.copy(rect)==changed.copy(rect),"Actual X/Z shape changed with normal edge style");
-        }
-    }
 
     void backgroundContrastPersistenceAndFallback()
     {

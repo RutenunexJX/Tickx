@@ -2,8 +2,7 @@
 
 `wave-workbench.wave-editor/v1` adds seven C endpoints to `wavewidgets` ABI 1.
 It reuses Tickx's Project, CommandStack, WaveCanvas, signal dialogs and styles.
-The [fixed-input stimulus editor](stimulus-editor-v1.md) retains its contract.
-No MainWindow, file watcher, autosave, simulator or runtime service is created.
+No MainWindow, file watcher, autosave or runtime service is created.
 
 ## Deployment and lifetime
 

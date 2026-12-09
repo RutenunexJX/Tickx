@@ -612,19 +612,18 @@ ValueValidation validateSampleValue(const Lane& lane, const std::string_view val
 
 std::optional<std::string> laneValueBits(
     const Lane& lane,
-    const std::string_view rawValue,
-    const LaneValueEncoding encoding)
+    const std::string_view rawValue)
 {
     if (lane.kind == LaneKind::Bus && busTextLabel(rawValue)) return std::nullopt;
     const auto width = lane.kind == LaneKind::Bit || lane.kind == LaneKind::Clock
         ? std::uint32_t{1}
         : lane.width;
     if (width == 1 && (rawValue == "0" || rawValue == "1")
-        && (encoding == LaneValueEncoding::BinaryTrace || lane.enumMap.empty())) {
+        && lane.enumMap.empty()) {
         return std::string(rawValue);
     }
     std::string value;
-    if (encoding == LaneValueEncoding::ProjectLiteral && !lane.enumMap.empty()) {
+    if (!lane.enumMap.empty()) {
         const auto enumeration = lane.enumMap.find(std::string(rawValue));
         if (enumeration != lane.enumMap.end()) value = enumeration->second;
     }
@@ -639,16 +638,6 @@ std::optional<std::string> laneValueBits(
     }
     if (normalized.starts_with("0X")) {
         return digitsToBits(normalized.substr(2), 16, width, lane.isSigned);
-    }
-    if (encoding == LaneValueEncoding::BinaryTrace) {
-        const auto binary = std::all_of(
-            normalized.begin(),
-            normalized.end(),
-            [](const char character) {
-                return character == '0' || character == '1'
-                    || character == 'X' || character == 'Z';
-            });
-        if (binary) return digitsToBits(normalized, 2, width, false);
     }
     if (!normalized.empty()
         && (normalized.front() == '-' || normalized.front() == '+')) {

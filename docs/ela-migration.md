@@ -70,8 +70,6 @@ Qt 6.10.2 private-header pin. No shared DLL or other repository is overwritten.
 | Menus | Interruptible 160 ms native popup animation; keyboard/mouse/wheel and action changes settle immediately; QAction identity, submenus, checks and disabled states retained. QWidgetAction editors remain live. Snapshot cap: 8 MiB. |
 | Ordinary tree/table/completion views | 160 ms smooth wheel movement; precision pixel deltas remain immediate. Navigation/selection/programmatic value changes interrupt pending movement. Tree expansion can settle before input. Models and delegates remain Qt-owned. |
 | Professional canvases and embedded previews | Immediate Qt scrolling and exact timeline semantics retained, including per-preview theme. No global smooth-scroll substitution. |
-| Comparison/check/batch tabs | Actual ElaTabBar with Qt geometry and smooth overflow; fixed review pages retain Qt ownership, with no document drag/close/reorder affordances. |
-| Existing simulation sections | Actual ElaDrawerArea for Stimulus/Expected, Actual and Review; interruptible body-only transition, keyboard/focus support, saved collapsed and splitter state. Snapshot cap: 32 MiB, released on settle. |
 | Dialogs, tooltips and notifications | Ela controls inside Qt dialog role maps; existing managed, scoped tooltip/notification lifetime remains. No global animation queue, generic window conversion, new docks or restored status surface. |
 
 An original color-picker screenshot regression exposed an overlay use-after-free:
@@ -158,20 +156,18 @@ receipt accompany the ZIP. No shared-runtime installation is replaced.
 | Surface | Implementation | Preserved contracts |
 | --- | --- | --- |
 | File/Edit/View and canvas context menus | ElaMenuBar / ElaMenu | QAction identity, shortcuts, checked/disabled state, submenu ownership |
-| Waveform, simulation, comparison, checks and batch toolbars | ElaToolBar, ElaToolButton and Ela-styled Qt action buttons | widgetForAction, toggles, popup modes, overflow and enablement |
+| Waveform toolbars | ElaToolBar, ElaToolButton and Ela-styled Qt action buttons | widgetForAction, toggles, popup modes, overflow and enablement |
 | Status and external-file conflict actions | ElaStatusBar / ElaPushButton | non-modal Reload/Keep/Save As, save state, editor focus |
 | Add CLK/BIT/BUS, hidden-lane restore, quick setup, rename, duration, bus preset and range controls | ElaToolButton / ElaLineEdit / ElaComboBox / ElaSpinBox / ElaCheckBox | stable object names, validation properties, editing and cancellation signals |
 | Lane, clock, bus, group, export, relation and check parameter dialogs | Ela inputs and buttons; explicit Qt standard-dialog adapters | standard button roles, default/escape behavior, validation, focus, modal result |
 | Scenario-name and choice dialogs, save/conflict/error messages | QInputDialog / QMessageBox with explicit Ela style adapters | Qt's internal standard-button maps and test/accessibility identities |
-| Actual signal hierarchy and search | ElaLineEdit, ElaTreeViewStyle and ElaScrollBar around QTreeWidget | hierarchy model, check state, signal identity, filtering, reveal/navigation |
 | Bus/range value completion popups | ElaListView under the existing QCompleter | original models, case-insensitive matching, keyboard acceptance/cancellation and popup ownership |
-| Stimulus, trace and embeddable preview scrollbars | ElaScrollBar with Qt wheel/track semantics | immediate values, fractional deltas, page steps, RTL, range mapping and per-preview theme |
+| Drawing canvas and embeddable preview scrollbars | ElaScrollBar with Qt wheel/track semantics | immediate values, fractional deltas, page steps, RTL, range mapping and per-preview theme |
 | Canvas and owned-widget hover help | managed ElaToolTip with document-backed ElaText | dynamic text/position, bounded screen geometry, interruptible lifetime, no focus activation or host-wide event filter |
 | Ordinary titles, summaries, explanations and form captions | ElaText with explicit Qt inheritance mode | parent font/palette, rich text, wrapping, mnemonic buddies; semantic labels stay QLabel |
 | Waveform style fill color | ElaColorDialog beside the text editor | validation, cancel/escape, alpha preservation, one-step text undo, focus restoration and parent-dialog transaction |
 | Existing action, toolbar and range-editor icons | ElaIcon-backed per-owner QIcon engine | live palette, disabled/selected state, light/dark themes, fractional DPI and QAction identity |
-| Explicit save, successful exports and simulation/batch completion | managed ElaMessageBar | non-blocking, no focus activation or animation, one replaceable notice per workspace; status and diagnostic details retained |
-| Comparison/check/batch tables and result tabs | ElaTableViewStyle / ElaTabBarStyle around Qt containers | model foreground/background/font roles, selection, delegates, tab/page lifetime |
+| Explicit save and successful exports | managed ElaMessageBar | non-blocking, no focus activation or animation, one replaceable notice per workspace; status and diagnostic details retained |
 | Appearance | View > Appearance: system/light/dark | persisted standalone preference; system updates; no host application palette/font/QSS mutation |
 
 `createDocks()` remains an uncalled legacy definition. Its generic constructors
@@ -188,7 +184,7 @@ replacement filter.
 ## Protected implementation
 
 `WaveCanvas` changes are limited to generic control/scrollbar construction,
-action icons and popup/dialog entry points. `TraceCanvas` and `WaveformView` install the same
+action icons and popup/dialog entry points. `WaveCanvas` and `WaveformView` install the same
 scrollbar adapter before their value-change connections; the preview also
 repaints scrollbars on theme changes. Their paint, interaction, timeline
 arithmetic and model operations remain intact. `TimelineViewport`, CLI, model,
@@ -227,7 +223,7 @@ extending their lifetime; newer messages replace older ones. Close, timeout or
 owner hide/destroy dismisses the bar without activating or focusing a window.
 Long messages are elided visually with full accessible text and escaped tooltips.
 Export diagnostics, failures and external-file conflict interactions keep their
-existing dialogs or controls; simulation and batch details remain available.
+existing dialogs or controls.
 
 The shared-library path initializes only Ela resources, not its application-wide
 font or native-window hooks. Embedded workspaces follow host palette and font
@@ -253,7 +249,7 @@ under the isolated build directory, not a formal package or AppPackage tree.
 
 ## Validation
 
-Validation uses `build/ela-migration`, Release, Qt 6.10.2 / MinGW 13.1, Wellen and
+Validation uses `build/ela-migration`, Release, Qt 6.10.2 / MinGW 13.1 and
 the existing SuiteApp integration. GUI tests run offscreen with isolated settings,
 recovery data and fonts. No mouse or foreground-window operation is used.
 
@@ -323,9 +319,8 @@ implementation baseline above, one commit ahead of `origin/main`
 source commit, remote verification, archive checksum and packaged-runtime checks.
 
 Not verified in this run: native Windows mouse/IME/accessibility interaction,
-multi-monitor DPI transitions, native file-picker integration, a new real
-ZeroSlack host process, or a real Verilator run (not available in this configured
-environment). Offscreen checks do not replace those platform acceptance checks.
+multi-monitor DPI transitions, native file-picker integration, or a new real
+ZeroSlack host process. Offscreen checks do not replace those platform acceptance checks.
 Upstream Ela C++20 deprecation/pedantic warnings remain visible in build logs.
 
 ### Compact UI and rounded-icon follow-up (2026-09-22)

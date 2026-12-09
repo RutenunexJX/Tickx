@@ -114,11 +114,7 @@ int main(int argc, char* argv[])
         });
     }
     wave::configureStandaloneIdentity(QStringLiteral(WAVEWORKBENCH_VERSION));
-    if (application.arguments().contains(QStringLiteral("--version"))) {
-        std::fprintf(stdout, "Tickx %s\n", WAVEWORKBENCH_VERSION);
-        std::fflush(stdout);
-        return 0;
-    }
+    bool showVersion = false;
     auto testSettingsDirectory = qEnvironmentVariable("WAVEWORKBENCH_SETTINGS_DIR");
     QString suiteRuntimeEndpoint;
     for (const auto& argument : application.arguments()) {
@@ -137,10 +133,6 @@ int main(int argc, char* argv[])
     wave::ui::initializeApplicationTheme();
 
     bool smokeTest = false;
-    bool loadFirstTrace = false;
-    bool simulationControlsSmoke = false;
-    bool simulationStopSmoke = false;
-    bool compareMode = false;
     QString projectPath;
     QString deskGridEndpoint;
     QString deskGridNode;
@@ -182,6 +174,10 @@ int main(int argc, char* argv[])
     QString fileConflictSmokePath;
     for (int index = 1; index < argc; ++index) {
         const auto argument = application.arguments().at(index);
+        if (argument == QStringLiteral("--version")) {
+            showVersion = true;
+            continue;
+        }
         if (argument.startsWith(QStringLiteral("--deskgrid-node="))) {
             if (!deskGridNode.isEmpty()) return 2;
             deskGridNode = argument.sliced(QStringLiteral("--deskgrid-node=").size());
@@ -204,14 +200,6 @@ int main(int argc, char* argv[])
         }
         if (argument == QStringLiteral("--smoke-test")) {
             smokeTest = true;
-        } else if (argument == QStringLiteral("--load-first-trace")) {
-            loadFirstTrace = true;
-        } else if (argument == QStringLiteral("--simulation-controls-smoke")) {
-            simulationControlsSmoke = true;
-        } else if (argument == QStringLiteral("--simulation-stop-smoke")) {
-            simulationStopSmoke = true;
-        } else if (argument == QStringLiteral("--mode=compare")) {
-            compareMode = true;
         } else if (argument.startsWith(QStringLiteral("--screenshot="))) {
             screenshotPath = argument.mid(QStringLiteral("--screenshot=").size());
         } else if (argument.startsWith(QStringLiteral("--edit-menu-screenshot="))) {
@@ -309,7 +297,6 @@ int main(int argc, char* argv[])
             fileConflictSmoke = true;
             fileConflictSmokePath = argument.mid(
                 QStringLiteral("--file-conflict-smoke=").size());
-            projectPath = fileConflictSmokePath;
         } else if (argument.startsWith(QStringLiteral("--uri="))) {
             uriText = argument.mid(QStringLiteral("--uri=").size());
         } else if (argument.startsWith(QStringLiteral("--autosave-smoke="))) {
@@ -322,10 +309,28 @@ int main(int argc, char* argv[])
                        Qt::CaseInsensitive)) {
             uriText = argument;
         } else if (!argument.startsWith(QLatin1Char('-'))) {
+            if (!projectPath.isEmpty()) {
+                qCritical() << "Only one project path is supported.";
+                return 2;
+            }
+            if (!QFileInfo::exists(argument)
+                && (argument == "compare" || argument == "probe" || argument == "run"
+                    || argument == "run-module" || argument == "run-fixture")) {
+                qCritical().noquote() << "Unknown Tickx command:" << argument;
+                return 2;
+            }
             projectPath = argument;
+        } else {
+            qCritical().noquote() << "Unknown Tickx option:" << argument;
+            return 2;
         }
     }
 
+    if (showVersion) {
+        std::fprintf(stdout, "Tickx %s\n", WAVEWORKBENCH_VERSION);
+        std::fflush(stdout);
+        return 0;
+    }
     std::optional<wave::LaunchRequest> launchRequest;
 #ifdef Q_OS_WIN
     if (deskGridEndpoint.isEmpty() != deskGridNode.isEmpty()) {
@@ -348,16 +353,11 @@ int main(int argc, char* argv[])
     if (!uriText.isEmpty()) {
         const auto parsed = wave::parseWaveWorkbenchUri(QUrl(uriText));
         if (!parsed.ok()) {
-            if (smokeTest) {
-                qCritical().noquote() << parsed.error;
-                return 2;
-            }
-            wave::ui::MessageBox::critical(nullptr, QObject::tr("Invalid Tickx URI"), parsed.error);
+            qCritical().noquote() << parsed.error;
             return 2;
         }
         launchRequest = *parsed.request;
         projectPath = launchRequest->projectPath;
-        compareMode = compareMode || launchRequest->compareMode;
     }
 
     const auto automationMode = smokeTest
@@ -389,7 +389,6 @@ int main(int argc, char* argv[])
     }
     if (projectPath.isEmpty()
         && uriText.isEmpty()
-        && !compareMode
         && !automationMode) {
         projectPath = wave::preferredProjectLoadPath({}, deskGridNode);
     }
@@ -428,7 +427,6 @@ int main(int argc, char* argv[])
     std::optional<std::size_t> initialScenarioIndex;
     if (projectPath.isEmpty()
         && uriText.isEmpty()
-        && !compareMode
         && (!automationMode || newProjectSmoke || userJourneySmoke)) {
         project = {};
         project.id = wave::makeStableId("project");
@@ -555,7 +553,6 @@ int main(int argc, char* argv[])
         }
     }
     if (!autosaveSmokePath.isEmpty()) {
-        project.importedTraces.clear();
     }
     if (signalHeaderSmoke && !project.scenarios.empty()) {
         for (auto& lane : project.scenarios.front().lanes) {
@@ -655,7 +652,6 @@ int main(int argc, char* argv[])
         scenario.lanes.push_back(std::move(clockLane));
 
         project.name = "Wave Edit autoscroll";
-        project.importedTraces.clear();
         project.linkedResources.clear();
     }
     if (laneAutoScrollSmoke && !project.scenarios.empty()) {
@@ -684,7 +680,6 @@ int main(int argc, char* argv[])
         }
         project.name = "Lane autoscroll";
         project.clockDomains.clear();
-        project.importedTraces.clear();
         project.linkedResources.clear();
     }
     if (scenarioSwitchSmoke && !project.scenarios.empty()) {
@@ -693,7 +688,6 @@ int main(int argc, char* argv[])
         secondary.name = "Response path";
         project.scenarios.push_back(std::move(secondary));
         project.name = "Multi-waveform switching";
-        project.importedTraces.clear();
         project.linkedResources.clear();
         initialScenarioIndex = std::size_t{1};
     }
@@ -704,7 +698,7 @@ int main(int argc, char* argv[])
         autosaveSmokePath.isEmpty() ? projectPath : autosaveSmokePath,
         nullptr,
         initialScenarioIndex,
-        loadFirstTrace, {}, deskGridNode);
+        deskGridNode);
 #ifdef Q_OS_WIN
     std::unique_ptr<wave::DeskGridSession> deskGridSession;
     if (!deskGridEndpoint.isEmpty()) deskGridSession = std::make_unique<wave::DeskGridSession>(window, deskGridEndpoint);
@@ -723,7 +717,6 @@ int main(int argc, char* argv[])
                 << "Tickx SuiteApp integration unavailable:" << failureReason;
     });
 #endif
-    if (compareMode) window.requestCompareMode();
     if (launchRequest
         && (launchRequest->tick || !launchRequest->laneId.isEmpty())) {
         window.revealLocation(
@@ -11057,8 +11050,6 @@ int main(int argc, char* argv[])
                 wave::findLane(baseline, "lane-ack");
             const auto baselineClockDomains =
                 window.project().clockDomains;
-            const auto baselineImportedTraces =
-                window.project().importedTraces;
             if (!baselineReset || !baselineRequest || !baselineAck
                 || !duplicateLaneAction->isEnabled()
                 || !duplicateLaneAction->text().contains(
@@ -11158,8 +11149,6 @@ int main(int argc, char* argv[])
                 || scenario.relations != baselineRelations
                 || window.project().clockDomains
                     != baselineClockDomains
-                || window.project().importedTraces
-                    != baselineImportedTraces
                 || canvas->selectedLaneIds().size() != 3
                 || canvas->selectedLaneIds().contains(
                     QStringLiteral("lane-reset"))
@@ -11180,7 +11169,7 @@ int main(int argc, char* argv[])
                         "Duplicated 3 selected signals as one block"))
                 || !window.statusBar()->currentMessage().contains(
                     QStringLiteral(
-                        "Event, Relation, and Trace links not copied"))
+                        "Event and Relation links not copied"))
                 || saveState->property("saveStateText").toString()
                     != QStringLiteral("Unsaved changes")
                 || (!duplicateScreenshotPath.isEmpty()
@@ -34107,143 +34096,6 @@ int main(int argc, char* argv[])
                 window.hide();
                 application.exit(0);
             });
-    } else if (simulationControlsSmoke || simulationStopSmoke) {
-        auto* watchdog = new QTimer(&application);
-        watchdog->setSingleShot(true);
-        QObject::connect(watchdog, &QTimer::timeout, &application, [&application] {
-            qCritical().noquote() << "Simulation control smoke timed out";
-            application.exit(9);
-        });
-        watchdog->start(12'000);
-        QObject::connect(
-            &window,
-            &wave::MainWindow::initialTraceReferenceLoaded,
-            &application,
-            [&application,
-             &window,
-             projectPath,
-             simulationControlsSmoke,
-             simulationStopSmoke,
-             watchdog](const bool success, const QString& message) {
-                if (!success) {
-                    qCritical().noquote()
-                        << "Cannot initialize simulation controls:" << message;
-                    application.exit(4);
-                    return;
-                }
-                auto* run = window.findChild<QAction*>(
-                    QStringLiteral("RunSimulationAction"));
-                auto* stop = window.findChild<QAction*>(
-                    QStringLiteral("StopSimulationAction"));
-                auto* runAll = window.findChild<QAction*>(
-                    QStringLiteral("RunAllSimulationScenariosAction"));
-                auto* createScenario = window.findChild<QAction*>(
-                    QStringLiteral("CreateSimulationScenarioAction"));
-                auto* renameScenario = window.findChild<QAction*>(
-                    QStringLiteral("RenameSimulationScenarioAction"));
-                auto* deleteScenario = window.findChild<QAction*>(
-                    QStringLiteral("DeleteSimulationScenarioAction"));
-                auto* splitter = window.findChild<QWidget*>(
-                    QStringLiteral("SimulationResultSplitter"));
-                auto* stimulus = window.findChild<QWidget*>(
-                    QStringLiteral("SimulationStimulusPanel"));
-                auto* actual = window.findChild<QWidget*>(
-                    QStringLiteral("SimulationActualPanel"));
-                if (!run || !stop || !runAll
-                    || !createScenario || !renameScenario || !deleteScenario
-                    || !splitter || !stimulus || !actual
-                    || window.property("simulationResultState").toString()
-                        != QStringLiteral("current")
-                    || !run->isEnabled() || run->text() != QStringLiteral("Rerun")
-                    || !runAll->isEnabled() || stop->isEnabled()
-                    || !createScenario->isEnabled()
-                    || renameScenario->isEnabled()
-                    || deleteScenario->isEnabled()
-                    || !stimulus->isVisibleTo(&window)
-                    || !actual->isVisibleTo(&window)) {
-                    qCritical().noquote()
-                        << "Simulation controls or dual-canvas result layout are incomplete";
-                    application.exit(5);
-                    return;
-                }
-
-                auto* observed = new QStringList;
-                auto* stopIssued = new bool(false);
-                QObject::connect(
-                    &window,
-                    &wave::MainWindow::simulationSessionStateChanged,
-                    &application,
-                    [&application,
-                     &window,
-                     projectPath,
-                     simulationStopSmoke,
-                     observed,
-                     stopIssued,
-                     run,
-                     runAll,
-                     stop,
-                     watchdog](const QString& state) {
-                        observed->push_back(state);
-                        if ((state == QStringLiteral("compiling") || state == QStringLiteral("running"))
-                            && (run->isEnabled() || runAll->isEnabled())) {
-                            qCritical() << "A second simulation can start during an active run";
-                            application.exit(6);
-                            return;
-                        }
-                        if (simulationStopSmoke
-                            && state == QStringLiteral("running")
-                            && !*stopIssued) {
-                            *stopIssued = true;
-                            QTimer::singleShot(0, stop, &QAction::trigger);
-                            return;
-                        }
-                        if (state != QStringLiteral("current")) return;
-                        const auto hasStages = observed->contains(
-                            QStringLiteral("compiling"))
-                            && observed->contains(QStringLiteral("running"));
-                        const auto stopValid = !simulationStopSmoke || *stopIssued;
-                        const auto result = wave::loadProjectFile(projectPath);
-                        const auto sessionValid = result.ok()
-                            && wave::simulationSessionFromProject(*result.project).ok()
-                            && result.project->importedTraces.size() == 1;
-                        if (!hasStages || !stopValid || !sessionValid
-                            || !run->isEnabled() || run->text() != QStringLiteral("Rerun")
-                            || !runAll->isEnabled()) {
-                            qCritical().noquote()
-                                << "Simulation controls lost state, cancellation, or result persistence";
-                            application.exit(6);
-                            return;
-                        }
-                        watchdog->stop();
-                        window.hide();
-                        application.exit(0);
-                    });
-
-                if (simulationControlsSmoke) {
-                    if (!QMetaObject::invokeMethod(
-                            &window,
-                            "markEdited",
-                            Qt::DirectConnection)
-                        || window.property("simulationResultState").toString()
-                            != QStringLiteral("stale")
-                        || !run->isEnabled() || run->text() != QStringLiteral("Rerun")
-                        || !runAll->isEnabled()
-                        || stop->isEnabled()) {
-                        qCritical().noquote()
-                            << "Graphical stimulus edit did not invalidate the result";
-                        application.exit(7);
-                        return;
-                    }
-                }
-                run->trigger();
-                if (window.property("simulationResultState").toString()
-                        != QStringLiteral("compiling")
-                    || !stop->isEnabled()) {
-                    qCritical().noquote()
-                        << "Rerun did not enter an asynchronous compiling state";
-                    application.exit(8);
-                }
-            });
     } else if (waveformOnlySmoke) {
         QTimer::singleShot(
             50,
@@ -34305,25 +34157,7 @@ int main(int argc, char* argv[])
                 application.quit();
             });
         };
-        if (loadFirstTrace) {
-            QObject::connect(
-                &window,
-                &wave::MainWindow::initialTraceReferenceLoaded,
-                &application,
-                [&application, saveScreenshot](
-                    const bool success,
-                    const QString& message) {
-                    if (!success) {
-                        qCritical().noquote()
-                            << "Cannot load simulation result trace:" << message;
-                        application.exit(4);
-                        return;
-                    }
-                    saveScreenshot();
-                });
-        } else {
-            QTimer::singleShot(350, &application, saveScreenshot);
-        }
+        QTimer::singleShot(350, &application, saveScreenshot);
     } else if (smokeTest) {
         QTimer::singleShot(250, &application, [
             &application,

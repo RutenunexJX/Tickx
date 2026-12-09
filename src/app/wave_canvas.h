@@ -105,11 +105,6 @@ public:
         QString summary;
     };
 
-    struct DifferenceRange {
-        std::string laneId;
-        Tick start{0};
-        Tick end{0};
-    };
 
     explicit WaveCanvas(QWidget* parent = nullptr);
     QWidget* takeDurationControl(QWidget* parent);
@@ -270,7 +265,6 @@ public:
     void showDurationEditError(const QString& message);
     void setSignalHeaderWidth(int width);
     void setSignalHeaderWidget(QWidget* widget);
-    void setDifferenceRanges(std::vector<DifferenceRange> ranges);
 
 public slots:
     void zoomIn();
@@ -1269,7 +1263,6 @@ private:
     std::size_t indexedMarkerCount_{0};
     std::size_t indexedRelationCount_{0};
     std::size_t indexedEventCount_{0};
-    std::vector<DifferenceRange> differenceRanges_;
     std::set<std::string> collapsedGroupIds_;
     std::vector<Tick> signalEdgeIndex_;
     std::optional<Tick> movableCursorTick_;

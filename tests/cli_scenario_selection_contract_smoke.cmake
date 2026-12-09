@@ -1,6 +1,5 @@
 if(NOT DEFINED WAVE_CLI
    OR NOT DEFINED WAVE_GENERATE
-   OR NOT DEFINED WAVE_COMPARE
    OR NOT DEFINED WAVE_BRIDGE
    OR NOT DEFINED PROJECT
    OR NOT DEFINED SIGNALS
@@ -11,18 +10,10 @@ if(NOT DEFINED WAVE_CLI
 endif()
 
 set(multi_project "${OUTPUT}-multi.wave.json")
-set(multi_missing_trace_project
-    "${OUTPUT}-multi-missing-trace.wave.json")
 set(duplicate_id_project "${OUTPUT}-duplicate-id.wave.json")
 set(ambiguous_name_project "${OUTPUT}-ambiguous-name.wave.json")
 set(imported_project "${OUTPUT}-imported.wave.json")
 set(workspace_manifest "${OUTPUT}-workspace.json")
-set(compare_implicit_dir "${OUTPUT}-compare-implicit")
-set(compare_id_dir "${OUTPUT}-compare-id")
-set(compare_name_dir "${OUTPUT}-compare-name")
-set(compare_missing_dir "${OUTPUT}-compare-missing")
-set(compare_duplicate_dir "${OUTPUT}-compare-duplicate")
-set(compare_ambiguous_dir "${OUTPUT}-compare-ambiguous")
 set(generate_implicit_dir "${OUTPUT}-generate-implicit")
 set(generate_id_dir "${OUTPUT}-generate-id")
 set(generate_legacy_dir "${OUTPUT}-generate-legacy")
@@ -40,7 +31,6 @@ set(lifecycle_last_result "${OUTPUT}-lifecycle-last-result.wave.json")
 
 file(REMOVE
     "${multi_project}"
-    "${multi_missing_trace_project}"
     "${duplicate_id_project}"
     "${ambiguous_name_project}"
     "${imported_project}"
@@ -55,12 +45,6 @@ file(REMOVE
     "${lifecycle_invalid_result}"
     "${lifecycle_last_result}")
 file(REMOVE_RECURSE
-    "${compare_implicit_dir}"
-    "${compare_id_dir}"
-    "${compare_name_dir}"
-    "${compare_missing_dir}"
-    "${compare_duplicate_dir}"
-    "${compare_ambiguous_dir}"
     "${generate_implicit_dir}"
     "${generate_id_dir}"
     "${generate_legacy_dir}"
@@ -69,13 +53,6 @@ file(REMOVE_RECURSE
 
 file(SHA256 "${PROJECT}" source_sha_before)
 file(READ "${PROJECT}" source_json)
-get_filename_component(project_directory "${PROJECT}" DIRECTORY)
-file(TO_CMAKE_PATH
-    "${project_directory}/traces/handshake_actual.vcd"
-    trace_path)
-string(JSON source_json
-       SET "${source_json}" importedTraces 0 path
-       "\"${trace_path}\"")
 string(JSON first_scenario
        GET "${source_json}" scenarios 0)
 string(JSON alternative_scenario
@@ -90,16 +67,6 @@ string(JSON multi_json
 string(JSON multi_json SET "${multi_json}" waveWorkbench.signalAppearance
        [[{"preset":"blueprint"}]])
 file(WRITE "${multi_project}" "${multi_json}")
-file(TO_CMAKE_PATH
-    "${OUTPUT}-missing-trace.vcd"
-    missing_trace_path)
-string(JSON multi_missing_trace_json
-       SET "${multi_json}" importedTraces 0 path
-       "\"${missing_trace_path}\"")
-file(WRITE
-    "${multi_missing_trace_project}"
-    "${multi_missing_trace_json}")
-
 string(JSON duplicate_id_scenario
        SET "${alternative_scenario}" id
        "\"scenario-handshake\"")
@@ -132,10 +99,7 @@ endif()
 file(READ "${workspace_manifest}" workspace_json)
 string(JSON generate_template
        GET "${workspace_json}" cli generate)
-string(JSON compare_template
-       GET "${workspace_json}" cli compare)
-if(NOT generate_template MATCHES "--scenario=SELECTOR"
-   OR NOT compare_template MATCHES "--scenario=SELECTOR")
+if(NOT generate_template MATCHES "--scenario=SELECTOR")
     message(FATAL_ERROR
         "Workspace manifest advertised ambiguous Scenario-level commands")
 endif()
@@ -201,147 +165,6 @@ if(NOT cli_duplicate_error_code STREQUAL "selector-invalid"
    OR NOT cli_duplicate_error_message MATCHES "ambiguous")
     message(FATAL_ERROR
         "wave-cli returned the wrong duplicate-ID diagnostic")
-endif()
-
-execute_process(
-    COMMAND "${WAVE_COMPARE}" "${multi_missing_trace_project}"
-            "${compare_implicit_dir}"
-    RESULT_VARIABLE compare_implicit_code
-    OUTPUT_VARIABLE compare_implicit_output
-    ERROR_VARIABLE compare_implicit_error
-)
-if(NOT compare_implicit_code EQUAL 2
-   OR NOT compare_implicit_error MATCHES "contains 2 scenarios"
-   OR NOT compare_implicit_error MATCHES "--scenario"
-   OR EXISTS "${compare_implicit_dir}")
-    message(FATAL_ERROR
-        "wave-compare silently selected a Scenario: "
-        "${compare_implicit_output}${compare_implicit_error}")
-endif()
-
-execute_process(
-    COMMAND "${WAVE_COMPARE}" "${multi_project}"
-            "${compare_id_dir}"
-            "--scenario=scenario-alternative"
-    RESULT_VARIABLE compare_id_code
-    OUTPUT_VARIABLE compare_id_output
-    ERROR_VARIABLE compare_id_error
-)
-if(NOT compare_id_code EQUAL 0
-   OR NOT compare_id_output MATCHES
-          "Alternative timing \\(scenario-alternative\\)"
-   OR NOT EXISTS
-          "${compare_id_dir}/Alternative_timing.compare.json")
-    message(FATAL_ERROR
-        "wave-compare stable-ID selection failed: "
-        "${compare_id_output}${compare_id_error}")
-endif()
-
-execute_process(
-    COMMAND "${WAVE_COMPARE}" "${multi_project}"
-            "${compare_name_dir}"
-            "--scenario=alternative TIMING"
-    RESULT_VARIABLE compare_name_code
-    OUTPUT_VARIABLE compare_name_output
-    ERROR_VARIABLE compare_name_error
-)
-if(NOT compare_name_code EQUAL 0
-   OR NOT compare_name_output MATCHES
-          "Alternative timing \\(scenario-alternative\\)"
-   OR NOT EXISTS
-          "${compare_name_dir}/Alternative_timing.compare.json")
-    message(FATAL_ERROR
-        "wave-compare unique-name selection failed: "
-        "${compare_name_output}${compare_name_error}")
-endif()
-
-set(collision_project "${compare_id_dir}/collision.wave.json")
-set(collision_dir "${compare_id_dir}/same-name")
-string(JSON collision_data SET "${multi_json}" scenarios 0 name [["Case/A"]])
-string(JSON collision_data SET "${collision_data}" scenarios 1 name [["Case?A"]])
-string(JSON first_id GET "${collision_data}" scenarios 0 id)
-file(WRITE "${collision_project}" "${collision_data}")
-function(compare_collision id destination)
-    execute_process(COMMAND "${WAVE_COMPARE}" "${collision_project}" "${destination}" "--scenario=${id}"
-                    COMMAND_ERROR_IS_FATAL ANY OUTPUT_QUIET)
-endfunction()
-compare_collision("${first_id}" "${collision_dir}")
-foreach(extension json csv html)
-    file(SHA256 "${collision_dir}/Case_A.compare.${extension}" original_${extension})
-endforeach()
-compare_collision("scenario-alternative" "${collision_dir}")
-compare_collision("scenario-alternative" "${collision_dir}")
-file(GLOB collision_reports "${collision_dir}/*.compare.json")
-list(REMOVE_ITEM collision_reports "${collision_dir}/Case_A.compare.json")
-list(LENGTH collision_reports alternate_count)
-if(NOT alternate_count EQUAL 1)
-    message(FATAL_ERROR "Expected one stable alternative report for the second scenario")
-endif()
-list(GET collision_reports 0 alternate_json)
-file(READ "${alternate_json}" alternate_content)
-string(JSON alternate_id GET "${alternate_content}" scenarioId)
-if(NOT alternate_id STREQUAL "scenario-alternative")
-    message(FATAL_ERROR "The alternative compare report refers to the wrong scenario")
-endif()
-string(REGEX REPLACE "[.]json$" "" alternate_prefix "${alternate_json}")
-foreach(extension json csv html)
-    file(SHA256 "${collision_dir}/Case_A.compare.${extension}" current)
-    if(NOT current STREQUAL original_${extension} OR NOT EXISTS "${alternate_prefix}.${extension}")
-        message(FATAL_ERROR "Scenario comparison lost or overwrote an ${extension} report")
-    endif()
-endforeach()
-set(unowned_dir "${compare_id_dir}/unowned")
-file(MAKE_DIRECTORY "${unowned_dir}")
-file(WRITE "${unowned_dir}/Case_A.compare.csv" "earlier CSV without an owner")
-compare_collision("${first_id}" "${unowned_dir}")
-file(READ "${unowned_dir}/Case_A.compare.csv" preserved)
-if(NOT preserved STREQUAL "earlier CSV without an owner")
-    message(FATAL_ERROR "Comparison overwrote an existing report with no ownership metadata")
-endif()
-
-execute_process(
-    COMMAND "${WAVE_COMPARE}" "${multi_project}"
-            "${compare_missing_dir}"
-            "--scenario=missing"
-    RESULT_VARIABLE compare_missing_code
-    OUTPUT_VARIABLE compare_missing_output
-    ERROR_VARIABLE compare_missing_error
-)
-if(NOT compare_missing_code EQUAL 2
-   OR NOT compare_missing_error MATCHES "does not exist"
-   OR EXISTS "${compare_missing_dir}")
-    message(FATAL_ERROR
-        "wave-compare accepted a missing Scenario selector")
-endif()
-
-execute_process(
-    COMMAND "${WAVE_COMPARE}" "${duplicate_id_project}"
-            "${compare_duplicate_dir}"
-            "--scenario=scenario-handshake"
-    RESULT_VARIABLE compare_duplicate_code
-    OUTPUT_VARIABLE compare_duplicate_output
-    ERROR_VARIABLE compare_duplicate_error
-)
-if(NOT compare_duplicate_code EQUAL 2
-   OR NOT compare_duplicate_error MATCHES "ambiguous"
-   OR EXISTS "${compare_duplicate_dir}")
-    message(FATAL_ERROR
-        "wave-compare accepted a duplicate Scenario stable ID")
-endif()
-
-execute_process(
-    COMMAND "${WAVE_COMPARE}" "${ambiguous_name_project}"
-            "${compare_ambiguous_dir}"
-            "--scenario=Request / acknowledge"
-    RESULT_VARIABLE compare_ambiguous_code
-    OUTPUT_VARIABLE compare_ambiguous_output
-    ERROR_VARIABLE compare_ambiguous_error
-)
-if(NOT compare_ambiguous_code EQUAL 2
-   OR NOT compare_ambiguous_error MATCHES "ambiguous"
-   OR EXISTS "${compare_ambiguous_dir}")
-    message(FATAL_ERROR
-        "wave-compare accepted an ambiguous Scenario name")
 endif()
 
 execute_process(

@@ -69,7 +69,7 @@ if ($sourceDirty -and -not $DevelopmentPreview) {
 
 if (-not $SkipBuild) {
     & $CMakeExecutable --build $resolvedBuildDirectory --config $Configuration `
-        --target Tickx wave-cli wave-generate wave-compare wave-bridge wave-sim-runner
+        --target Tickx wave-cli wave-generate wave-bridge
     if ($LASTEXITCODE -ne 0) {
         throw "CMake build failed with exit code $LASTEXITCODE."
     }
@@ -118,9 +118,7 @@ foreach ($executable in @(
     "Tickx.exe",
     "wave-cli.exe",
     "wave-generate.exe",
-    "wave-compare.exe",
-    "wave-bridge.exe",
-    "wave-sim-runner.exe"
+    "wave-bridge.exe"
 )) {
     $executablePath = Join-Path $stageDirectory $executable
     if (-not (Test-Path -LiteralPath $executablePath -PathType Leaf)) {
@@ -132,9 +130,10 @@ foreach ($executable in @(
     }
 }
 
-foreach ($obsoleteExecutable in @("wave-workbench.exe", "WaveWorkbench.exe")) {
-    if (Test-Path -LiteralPath (Join-Path $stageDirectory $obsoleteExecutable)) {
-        throw "An obsolete GUI executable entered the Tickx package: $obsoleteExecutable"
+$obsoleteExecutables = @("wave-workbench.exe", "WaveWorkbench.exe", "wave-sim-runner.exe", "wave-compare.exe", "wave-wellen-reader.exe")
+foreach ($executable in Get-ChildItem -LiteralPath $stageDirectory -Recurse -File -Filter "*.exe") {
+    if ($executable.Name -in $obsoleteExecutables) {
+        throw "An obsolete executable entered the Tickx package: $($executable.FullName)"
     }
 }
 
@@ -163,7 +162,6 @@ $metadata = [ordered]@{
     sourceChanges = $sourceChanges
     developmentPreview = [bool]$DevelopmentPreview
     suiteAppEnabled = [bool]$buildConfig.suiteApp
-    wellenEnabled = [bool]$buildConfig.wellen
     configuration = $Configuration
     platform = "windows-x64"
     qtVersion = "6.10.2"

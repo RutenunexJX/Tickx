@@ -123,7 +123,7 @@ bool independentWindow(HWND hwnd, HWND previousSurface)
 }
 
 DeskGridSession::DeskGridSession(MainWindow& window, const QString& endpoint)
-    : window_(window), canvas_(window.findChild<WaveCanvas*>("StimulusCanvas")),
+    : window_(window), canvas_(window.findChild<WaveCanvas*>("WaveCanvas")),
       originalFlags_(window.windowFlags()), originalMinimum_(window.minimumSize())
 {
     QApplication::setQuitOnLastWindowClosed(false);

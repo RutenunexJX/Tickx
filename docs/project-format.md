@@ -7,14 +7,10 @@
 ```text
 <project-root>/
   project.wave.json
-  traces/
-  generated/
   exports/
 ```
 
-`project.wave.json` 是持久化事实源。`traces/` 可存放被工程引用的外部 trace，
-`generated/` 和 `exports/` 仅存放可重新生成的派生产物。工程内路径优先相对于工程
-根目录；移动整个目录不应改变引用文本。
+`project.wave.json` 保存绘图模型，`exports/` 存放导出的图片。
 
 ## 整数编码
 
@@ -43,7 +39,6 @@ number。单位换算必须能够整除当前 timebase，否则返回错误，�
 - `timebase.picosecondsPerTick`：每个 tick 对应的皮秒数。
 - `clockDomains`：clock domain 数组。
 - `scenarios`：场景数组。
-- `importedTraces`：外部 trace 引用数组。
 - `linkedResources`：跨应用文件或稳定 ID 引用。
 - `exportSettings`：导出设置对象。
 
@@ -127,8 +122,7 @@ Lane 的 `kind` 为 `clock`、`bit`、`bus`、`enum`、`transaction`、`event` �
 立即回到画布。重新打开工程时使用展开默认值，不依赖文件之外的折叠状态。
 
 删除普通 lane 时，同一 Scenario 中归属于该 lane 的 Event 及引用这些 Event 的 Relation
-同步删除；仅在项目其他 Scenario 不再使用该 lane ID 时，ImportedTrace 中对应映射才会
-移除。删除 group 不删除成员，而是清空成员的 `groupId`。上述变更作为同一 command
+同步删除。删除 group 不删除成员，而是清空成员的 `groupId`。上述变更作为同一 command
 撤销或重做。
 
 `lanes` 数组顺序是画布、Signals/Groups 导航和图形导出的显示顺序。桌面端上移/下移
@@ -159,38 +153,9 @@ Clock lane 不复制逐周期 segment，而是通过 `clockDomainId` 引用参�
 Clock segment 数组保持原有语义，因此该能力不要求提升 schema 版本。保存时只写规范值
 `gated` 和 `disabled`；加载及编辑接口同时接受 `gate`、`disable` 别名并立即规范化。
 
-## ImportedTrace
+## 旧工程兼容
 
-完整 VCD/FST/CSV 内容及 transition 索引不写入 JSON。工程只保存可解析引用：
-
-```json
-{
-  "id": "trace-handshake-actual",
-  "path": "traces/handshake_actual.vcd",
-  "format": "vcd",
-  "offsetTick": "0",
-  "signalMapping": {
-    "lane-request": "tb.dut.req"
-  }
-}
-```
-
-`signalMapping` 的键是 Expected lane 稳定 ID，值是解析所得 Actual signal 稳定 ID。
-相对 `path` 以 `project.wave.json` 所在目录解析。索引在加载时由源文件重建；修改
-`offsetTick` 不复制源文件。每条 ImportedTrace 的 `id` 必须非空且在数组内唯一；后台结果
-发布前必须匹配 project ID、trace ID 和 generation。结构校验为身份损坏的每个数组项返回
-不同的快照引用，修复只更改该项 ID，不改变其他字段。桌面端不会加载重复/空 ID 的首项，
-`wave-compare` 在存在多条引用时要求调用方显式提供唯一 `--trace-id`，避免数组顺序被误当作
-用户选择。
-`path` 去除首尾空白后必须非空；`format` 必须大小写不敏感地为 `vcd`、`fst` 或 `csv`。结构校验按
-Trace 聚合报告这两项约束，但不检查文件是否存在，也不根据扩展名推断格式。引用修复必须使用
-校验返回的快照引用，显式提供待替换的路径或格式，并保证修复后两项同时有效；只更新路径/格式，
-保留 ID、偏移、映射与扩展载荷。实际文件是否可读取仍由 `wave-compare` 在解析前检查。
-映射键必须指向工程任一 Scenario 中存在的非 Group Lane，映射值不得为空；结构化校验可定位并
-删除违反这两项约束的陈旧映射。Actual signal 是否仍存在于外部 VCD/FST/CSV 只能在加载该文件后
-确认，因此工程校验不会根据文件系统状态猜测或改写映射。加载外部文件后的 Compare 将未配置
-映射报告为 `unmapped-signal`，将已配置但目标不存在报告为 `missing-signal`，并在后者保留
-原 Actual signal ID。
+旧工程的 `importedTraces` 及历史仿真扩展按未知 JSON 字段保存。打开、编辑、另存及导出只使用工程内的绘图数据，外部录波缺失时仍可操作。
 
 ## Event、Relation 与 Marker
 
@@ -236,11 +201,9 @@ comparison  := "==" | "!=" | "===" | "!=="
 - 省略 comparison 时 lane 必须是 1-bit digital lane，语义为 `lane == 1`。
 - bit、bus、enum 和 clock 按 lane width/radix/enum map 归一化后执行精确
   `0/1/X/Z` 比较；`===` 与 `==`、`!==` 与 `!=` 在此确定性子集中语义相同。
-- Validation 在 source Event 的预期整数 tick 采样；relation-only Compare 在匹配到的
-  Actual source transition 整数 tick 采样。Compare 的 X wildcard、ignore-X 和 bus mask
-  不作用于 condition。
+- 条件在绘图工程的 source Event 所在整数 tick 采样。
 - false 表示该 Relation 对当前 source 不适用。语法错误、重复显示名、缺失 lane、Group
-  引用、无采样值、非法 literal、Actual 映射缺失或宽度冲突均为错误，并记录表达式字节
+  引用、无采样值、非法 literal 或宽度冲突均为错误，并记录表达式字节
   偏移及可用的 lane ID。
 - 所有操作数都会被解析和采样；无效引用不会因 `&&`/`||` 的短路结果而被隐藏。
 
@@ -261,15 +224,12 @@ comparison  := "==" | "!=" | "===" | "!=="
 ## 写入安全
 
 保存使用 `QSaveFile`：内容先写入同目录临时文件，全部写入成功后再原子提交。禁用直接写入
-回退，提交失败时不覆盖原文件。创建工程目录时同时建立 `traces/`、`generated/` 和
-`exports/`。
+回退，提交失败时保留原文件。创建工程目录时同时建立图片输出目录 `exports/`。
 
 ## 自动恢复快照
 
 桌面端在修改后 1.5 秒启动后台快照，目标为工程文件同目录的
-`<project-file>.autosave`。同目录布局保证 snapshot 中的相对 trace 和 linked resource
-路径保持原工程语义。快照仍使用完整 schema 和 `QSaveFile`，但只复制 `Project` 模型；
-外部 VCD/FST/CSV 数据不进入 JSON。
+`<project-file>.autosave`。快照通过 `QSaveFile` 写入完整工程模型，同目录布局保留链接资源的相对路径语义。
 
 每次调度递增 generation。后台任务完成时，只有 generation 与当前文档一致的结果才显示
 为最新状态；若编辑期间已有任务运行，则任务完成后立即调度最新快照。File > Open 可载入

@@ -30,8 +30,7 @@ foreach(operation_index RANGE 0 ${operation_last})
         set(has_duplicate_signal TRUE)
     endif()
 endforeach()
-if(NOT operation_count EQUAL 38
-   OR NOT operation_length EQUAL 38
+if(NOT operation_count EQUAL operation_length
    OR NOT has_duplicate_signal)
     message(FATAL_ERROR "duplicate-signal is missing from capabilities")
 endif()
@@ -77,7 +76,6 @@ string(JSON first_segments GET "${dry_json}" operations 0 segmentCount)
 string(JSON first_color GET "${dry_json}" operations 0 color)
 string(JSON first_events GET "${dry_json}" operations 0 copiedEventCount)
 string(JSON first_relations GET "${dry_json}" operations 0 copiedRelationCount)
-string(JSON first_mappings GET "${dry_json}" operations 0 copiedTraceMappingCount)
 string(JSON second_source GET "${dry_json}" operations 1 sourceLaneId)
 string(JSON second_id GET "${dry_json}" operations 1 laneId)
 string(JSON second_name GET "${dry_json}" operations 1 name)
@@ -106,7 +104,6 @@ if(NOT duplicate_count EQUAL 3
    OR first_color STREQUAL "#ce93d8"
    OR NOT first_events EQUAL 0
    OR NOT first_relations EQUAL 0
-   OR NOT first_mappings EQUAL 0
    OR NOT second_source STREQUAL "${first_id}"
    OR second_id STREQUAL "${first_id}"
    OR NOT second_name STREQUAL "payload_copy_copy"

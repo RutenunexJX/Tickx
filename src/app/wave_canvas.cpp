@@ -361,7 +361,7 @@ QString laneHeaderLabel(const Lane& lane)
 WaveCanvas::WaveCanvas(QWidget* parent)
     : QAbstractScrollArea(parent)
 {
-    setObjectName(QStringLiteral("StimulusCanvas"));
+    setObjectName(QStringLiteral("WaveCanvas"));
     ui::installScrollBars(this);
     ui::installToolTips(this);
     setFrameShape(QFrame::NoFrame);
@@ -694,9 +694,9 @@ WaveCanvas::WaveCanvas(QWidget* parent)
             presetId == QStringLiteral("reserved")
                 ? tr("Mark this target as reserved while preserving an explicit zero-valued waveform")
             : presetId == QStringLiteral("dont-care")
-                ? tr("Ignore this target range during Expected/Actual comparison")
+                ? tr("Mark this interval as don't-care")
                 : presetId == QStringLiteral("x")
-                    ? tr("Drive an unknown value; X remains significant unless compare rules ignore it")
+                    ? tr("Draw X for an unknown value")
                     : tr("Apply %1 to the current Bus target").arg(label));
         presetActionLayout->addWidget(button);
         connect(button, &QToolButton::clicked, this, [this, presetId] {
@@ -1151,14 +1151,6 @@ void WaveCanvas::setSignalHeaderWidth(const int width)
     viewport()->update();
 }
 
-void WaveCanvas::setDifferenceRanges(std::vector<DifferenceRange> ranges)
-{
-    std::stable_sort(ranges.begin(), ranges.end(), [](const DifferenceRange& left, const DifferenceRange& right) {
-        return left.laneId < right.laneId;
-    });
-    differenceRanges_ = std::move(ranges);
-    viewport()->update();
-}
 
 QWidget* WaveCanvas::busEditPaletteWidget() const noexcept
 {
@@ -6067,26 +6059,6 @@ void WaveCanvas::paintEvent(QPaintEvent* event)
             visibleStart,
             visibleEnd);
         const auto& lane = scenario_->lanes.at(layout.laneIndex);
-        const auto firstRange = std::lower_bound(differenceRanges_.begin(), differenceRanges_.end(), lane.id,
-            [](const DifferenceRange& range, const std::string& id) { return range.laneId < id; });
-        for (auto it = firstRange; it != differenceRanges_.end() && it->laneId == lane.id; ++it) {
-            const auto& range = *it;
-            if (range.end <= visibleStart || range.start >= visibleEnd) {
-                continue;
-            }
-            const auto left = xAtTick(std::max(range.start, visibleStart));
-            const auto right = std::max(
-                left + 2,
-                xAtTick(std::min(range.end, visibleEnd)));
-            const QRect highlight(
-                left,
-                screenTop + 2,
-                right - left,
-                std::max(1, layout.height - 4));
-            painter.fillRect(highlight, QColor(198, 40, 40, 42));
-            painter.setPen(QPen(QColor(198, 40, 40, 150), 1));
-            painter.drawRect(highlight.adjusted(0, 0, -1, -1));
-        }
         if (!externalUpdateLaneIds.isEmpty()
             && externalUpdateLaneIds.contains(QString::fromStdString(lane.id))) {
             const QRect highlight(
@@ -10226,7 +10198,7 @@ void WaveCanvas::showBusPresetPalette(
             busValueEdit_->setToolTip(
                 busValueEdit_->toolTip()
                 + tr("\nUp/Down adjusts a known numeric draft by one")
-                + tr("\nText mode stores the entire input as one display-only label, including spaces, commas and *N; text has no simulation value"));
+                + tr("\nText mode stores the entire input as one label, including spaces, commas and *N"));
         }
         busValueEdit_->setToolTip(
             busValueEdit_->toolTip()

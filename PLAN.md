@@ -12,7 +12,7 @@ Evidence: `build/ela-migration/popup-padding-before-native.txt`, `popup-padding-
 
 ## Incremental Ela capabilities — completed locally (2026-09-24)
 
-- [x] Adopt the applicable ZeroSlack p26/p27 native interactions incrementally: interruptible ComboBox and menu popups, owned focus animations, smooth ordinary list/tree/table scrolling, native review TabBar overflow and collapsible simulation sections. Professional waveform scrolling remains exact and immediate; no removed docks, status bar or document-tab behavior was restored.
+- [x] Adopt the applicable ZeroSlack p26/p27 native interactions incrementally: interruptible ComboBox and menu popups, owned focus animations, smooth ordinary list/tree/table scrolling, native TabBar overflow. Professional waveform scrolling remains exact and immediate; no removed docks, status bar or document-tab behavior was restored.
 - [x] Preserve action identity, model/delegate roles, Qt dialog/page ownership, input interruption, reduced motion, embedding isolation and saved splitter/section state. Include xIPs p28 ListView teardown protection.
 - [x] Fix a second independently reproduced native lifetime fault: replacing a scrollbar left Ela's floating overlay pointing at freed origin storage. Guard both origin and area with QPointer, detach/stop/hide when the origin dies, and limit color-dialog scrollbar adaptation to its scrolling form.
 - [x] Release build succeeded; full CTest **122/122** passed (79.08 seconds). The four previously failing color-picker suites additionally passed three consecutive runs each. Existing model, CLI, file-conflict, embedding and ABI tests remain enabled and passing.
@@ -126,6 +126,5 @@ an independent fixed operation count in this plan.
 ## Maintenance boundaries
 
 - Retain stable identities, undo/redo, external revision checks, generation rejection and native ABI compatibility.
-- Keep FST and SVA limitations documented in README; do not infer unsupported analog/string trace support.
 - Update automation schemas and examples with contract changes and exercise affected CLI/UI tests.
 - Release documentation must match the compiled version; publish test results with date and configuration.

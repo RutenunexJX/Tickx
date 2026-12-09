@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(Tickx VERSION 0.15.17 LANGUAGES CXX)
+project(Tickx VERSION 0.16.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 
@@ -15,7 +15,6 @@ if(WIN32)
 endif()
 
 option(WAVEWORKBENCH_BUILD_TESTS "Build automated tests" ON)
-option(WAVEWORKBENCH_ENABLE_WELLEN "Build the Wellen FST reader" ON)
 
 find_package(Qt6 6.10.2 EXACT REQUIRED COMPONENTS Core Gui Widgets WidgetsPrivate Svg Concurrent)
 find_package(SuiteApp 1.0.2 CONFIG QUIET)
@@ -29,40 +28,6 @@ set_target_properties(ElaWidgetTools PROPERTIES
     OUTPUT_NAME "WaveWorkbenchEla"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
-
-if(WAVEWORKBENCH_ENABLE_WELLEN)
-    find_program(CARGO_EXECUTABLE
-        NAMES cargo
-        HINTS "$ENV{USERPROFILE}/.cargo/bin"
-    )
-    if(NOT CARGO_EXECUTABLE)
-        message(FATAL_ERROR
-            "WAVEWORKBENCH_ENABLE_WELLEN=ON requires the Rust cargo executable")
-    endif()
-    set(WAVE_WELLEN_READER_CARGO_OUTPUT
-        "${CMAKE_BINARY_DIR}/cargo-target/release/wave-wellen-reader${CMAKE_EXECUTABLE_SUFFIX}")
-    set(WAVE_WELLEN_READER_OUTPUT
-        "${CMAKE_BINARY_DIR}/wave-wellen-reader${CMAKE_EXECUTABLE_SUFFIX}")
-    add_custom_command(
-        OUTPUT "${WAVE_WELLEN_READER_OUTPUT}"
-        COMMAND "${CMAKE_COMMAND}" -E env
-            "CARGO_TARGET_DIR=${CMAKE_BINARY_DIR}/cargo-target"
-            "${CARGO_EXECUTABLE}" build --release --locked
-            --manifest-path "${CMAKE_SOURCE_DIR}/tools/wellen_reader/Cargo.toml"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "${WAVE_WELLEN_READER_CARGO_OUTPUT}"
-            "${WAVE_WELLEN_READER_OUTPUT}"
-        DEPENDS
-            tools/wellen_reader/Cargo.toml
-            tools/wellen_reader/Cargo.lock
-            tools/wellen_reader/src/main.rs
-        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-        COMMENT "Building the Wellen on-demand FST reader"
-        VERBATIM
-    )
-    add_custom_target(wave-wellen-reader ALL
-        DEPENDS "${WAVE_WELLEN_READER_OUTPUT}")
-endif()
 
 function(wave_enable_warnings target)
     if(MSVC)
@@ -118,70 +83,15 @@ target_include_directories(wavevalidate
 target_link_libraries(wavevalidate PUBLIC wavecore)
 wave_enable_warnings(wavevalidate)
 
-add_library(wavetrace STATIC
-    src/waveimport/src/trace.cpp
-    src/waveimport/src/trace_hierarchy.cpp
-)
-target_include_directories(wavetrace
-    PUBLIC src/waveimport/include
-)
-target_link_libraries(wavetrace PUBLIC wavecore)
-wave_enable_warnings(wavetrace)
-
-# Compatibility target for existing consumers. Trace parsing now has a
-# dedicated ownership boundary without forcing downstream source changes.
-add_library(waveimport INTERFACE)
-target_link_libraries(waveimport INTERFACE wavetrace)
-
-add_library(wavefst STATIC
-    src/waveimport/src/fst_trace.cpp
-)
-target_include_directories(wavefst
-    PUBLIC src/waveimport/include
-)
-target_link_libraries(wavefst PUBLIC wavetrace Qt6::Core)
-wave_enable_warnings(wavefst)
-if(WAVEWORKBENCH_ENABLE_WELLEN)
-    add_dependencies(wavefst wave-wellen-reader)
-endif()
-
-add_library(wavecompare STATIC
-    src/wavecompare/src/compare.cpp
-    src/wavecompare/src/simulation_check.cpp
-)
-target_include_directories(wavecompare
-    PUBLIC src/wavecompare/include
-)
-target_link_libraries(
-    wavecompare PUBLIC wavecore waveimport wavevalidate waveintegration)
-wave_enable_warnings(wavecompare)
-
 add_library(waveintegration STATIC
     src/waveintegration/src/integration.cpp
-    src/waveintegration/src/module_manifest.cpp
-    src/waveintegration/src/simulation_source_navigation.cpp
-    src/waveintegration/src/simulation_scenario_store.cpp
-    src/waveintegration/src/stimulus_scenario.cpp
 )
 target_include_directories(waveintegration
     PUBLIC src/waveintegration/include
 )
 target_link_libraries(
-    waveintegration PUBLIC wavecore waveimport wavevalidate Qt6::Core)
+    waveintegration PUBLIC wavecore wavevalidate Qt6::Core)
 wave_enable_warnings(waveintegration)
-
-add_library(wavesim STATIC
-    src/wavesim/src/simulation_runner.cpp
-    src/wavesim/src/simulation_build_cache.cpp
-    src/wavesim/src/simulation_batch.cpp
-    src/wavesim/src/simulation_pipeline.cpp
-    src/wavesim/src/simulation_session.cpp
-)
-target_include_directories(wavesim
-    PUBLIC src/wavesim/include
-)
-target_link_libraries(wavesim PUBLIC waveintegration waveimport waveproject Qt6::Core)
-wave_enable_warnings(wavesim)
 
 add_library(wavegenerate STATIC
     src/wavegenerate/src/appearance.cpp
@@ -226,10 +136,6 @@ add_library(wavewidgets SHARED
     src/app/lane_editing.h
     src/app/main_window_automation.cpp
     src/app/main_window.h
-    src/app/trace_canvas.cpp
-    src/app/trace_canvas.h
-    src/app/trace_signal_browser.cpp
-    src/app/trace_signal_browser.h
     src/app/waveform_theme.cpp
     src/app/waveform_theme.h
     src/app/waveform_view.cpp
@@ -237,7 +143,6 @@ add_library(wavewidgets SHARED
     src/app/wave_canvas.cpp
     src/app/wave_canvas.h
     src/wavewidgets/src/widgets.cpp
-    src/wavewidgets/src/stimulus_editor.cpp
     src/wavewidgets/src/wave_editor.cpp
     src/wavewidgets/include/wave/widgets.h
     src/wavewidgets/include/wave/widgets_export.h
@@ -248,8 +153,8 @@ target_include_directories(wavewidgets
         src/wavewidgets/include
 )
 target_link_libraries(wavewidgets
-    PUBLIC wavecore wavetime waveedit waveproject wavevalidate wavegenerate wavetrace wavefst wavecompare waveintegration wavesim
-            Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Concurrent ${CMAKE_DL_LIBS}
+    PUBLIC wavecore wavetime waveedit waveproject wavevalidate wavegenerate waveintegration
+            Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Concurrent
     PRIVATE Ela::WidgetTools waveautomation
 )
 if(SuiteApp_FOUND)
@@ -257,9 +162,6 @@ if(SuiteApp_FOUND)
         src/app/suite_integration.cpp
         src/app/suite_integration.h)
     target_link_libraries(wavewidgets PRIVATE SuiteApp::suiteapp)
-endif()
-if(WAVEWORKBENCH_ENABLE_WELLEN)
-    add_dependencies(wavewidgets wave-wellen-reader)
 endif()
 set_target_properties(wavewidgets PROPERTIES
     PREFIX ""
@@ -299,18 +201,6 @@ target_link_libraries(wave-generate
 )
 wave_enable_warnings(wave-generate)
 
-add_executable(wave-compare
-    src/cli/compare_main.cpp
-    src/cli/scenario_selection.h
-)
-target_link_libraries(wave-compare
-    PRIVATE waveproject waveimport wavefst wavecompare Qt6::Core
-)
-if(WAVEWORKBENCH_ENABLE_WELLEN)
-    add_dependencies(wave-compare wave-wellen-reader)
-endif()
-wave_enable_warnings(wave-compare)
-
 add_executable(wave-bridge
     src/cli/bridge_main.cpp
     src/cli/scenario_selection.h
@@ -319,12 +209,6 @@ target_link_libraries(wave-bridge
     PRIVATE waveproject waveintegration Qt6::Core
 )
 wave_enable_warnings(wave-bridge)
-
-add_executable(wave-sim-runner
-    src/cli/simulation_runner_main.cpp
-)
-target_link_libraries(wave-sim-runner PRIVATE wavesim Qt6::Core)
-wave_enable_warnings(wave-sim-runner)
 
 add_executable(wave-cli
     src/cli/wave_cli_main.cpp
@@ -346,13 +230,11 @@ set(WAVEWORKBENCH_PORTABLE_TARGETS
     Tickx
     wave-cli
     wave-generate
-    wave-compare
     wave-bridge
-    wave-sim-runner
 )
 
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/tickx-build-config.json" CONTENT
-    "{\"application\":\"Tickx\",\"version\":\"${PROJECT_VERSION}\",\"suiteApp\":$<IF:$<BOOL:${SuiteApp_FOUND}>,true,false>,\"wellen\":$<IF:$<BOOL:${WAVEWORKBENCH_ENABLE_WELLEN}>,true,false>}\n")
+    "{\"application\":\"Tickx\",\"version\":\"${PROJECT_VERSION}\",\"suiteApp\":$<IF:$<BOOL:${SuiteApp_FOUND}>,true,false>}\n")
 
 configure_file(
     "${CMAKE_SOURCE_DIR}/docs/PACKAGE-README.txt.in"
@@ -387,18 +269,6 @@ install(DIRECTORY third_party/elawidgettools/patches/
     FILES_MATCHING PATTERN "*.patch")
 install(DIRECTORY third_party/runtime-licenses/
     DESTINATION licenses COMPONENT Portable)
-if(WAVEWORKBENCH_ENABLE_WELLEN)
-    include(cmake/VerifyWellenNotices.cmake)
-    install(PROGRAMS "${WAVE_WELLEN_READER_OUTPUT}"
-        DESTINATION .
-        COMPONENT Portable)
-    install(FILES tools/wellen_reader/LICENSE
-        DESTINATION licenses/wave-wellen-reader COMPONENT Portable)
-    install(DIRECTORY third_party/wellen-licenses/
-        DESTINATION licenses/Wellen COMPONENT Portable)
-    install(DIRECTORY third_party/rust-runtime-notices/
-        DESTINATION licenses/Rust COMPONENT Portable)
-endif()
 install(
     FILES
         "${CMAKE_SOURCE_DIR}/docs/interaction.md"
@@ -409,10 +279,9 @@ install(
         "${CMAKE_SOURCE_DIR}/docs/cli-sessions.md"
         "${CMAKE_SOURCE_DIR}/docs/cli-quick-start.md"
         "${CMAKE_SOURCE_DIR}/docs/integration-contracts.md"
-        "${CMAKE_SOURCE_DIR}/docs/simulation-runner.md"
         "${CMAKE_SOURCE_DIR}/docs/project-format.md"
-        "${CMAKE_SOURCE_DIR}/docs/fst-reader.md"
         "${CMAKE_SOURCE_DIR}/docs/wave-preview-v1.md"
+        "${CMAKE_SOURCE_DIR}/docs/wave-editor-v1.md"
     DESTINATION docs
     COMPONENT Portable
 )
@@ -425,11 +294,6 @@ install(
 install(
     DIRECTORY "${CMAKE_SOURCE_DIR}/src/waveautomation/schemas/automation/"
     DESTINATION schemas/automation
-    COMPONENT Portable
-)
-install(
-    DIRECTORY "${CMAKE_SOURCE_DIR}/src/waveintegration/schemas/stimulus/"
-    DESTINATION schemas/stimulus
     COMPONENT Portable
 )
 install(

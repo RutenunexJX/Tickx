@@ -132,7 +132,6 @@ void printUsage()
            "\n"
            "Compatibility adapters (legacy text output and exit codes):\n"
            "  wave-cli generate <wave-generate arguments...>\n"
-           "  wave-cli compare <wave-compare arguments...>\n"
            "  wave-cli bridge <wave-bridge arguments...>\n"
            "\n"
            "Exit codes: 0 success, 2 usage, 3 input, 4 rejected/invalid, "
@@ -146,19 +145,13 @@ struct CompatibilityCommand {
     bool canWriteProject{false};
 };
 
-const std::array<CompatibilityCommand, 3>& compatibilityCommands()
+const std::array<CompatibilityCommand, 2>& compatibilityCommands()
 {
-    static const std::array<CompatibilityCommand, 3> commands{{
+    static const std::array<CompatibilityCommand, 2> commands{{
         {
             QStringLiteral("generate"),
             QStringLiteral("wave-generate"),
             QStringLiteral("Export SVG and PNG waveform images. Use --images-only to keep earlier artifacts in the output directory."),
-            false,
-        },
-        {
-            QStringLiteral("compare"),
-            QStringLiteral("wave-compare"),
-            QStringLiteral("Compare expected waveforms with a referenced VCD, FST, or CSV trace."),
             false,
         },
         {

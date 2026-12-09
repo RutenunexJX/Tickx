@@ -3,16 +3,7 @@
 #include "wave/widgets_export.h"
 
 #include "wave/commands.h"
-#include "wave/compare.h"
-#include "wave/fst_trace.h"
 #include "wave/model.h"
-#include "wave/module_manifest.h"
-#include "wave/simulation_session.h"
-#include "wave/simulation_batch.h"
-#include "wave/simulation_check.h"
-#include "wave/simulation_source_navigation.h"
-#include "wave/stimulus_scenario.h"
-#include "wave/trace.h"
 
 #include <QFutureWatcher>
 #include <QByteArray>
@@ -56,8 +47,6 @@ class QTreeWidget;
 namespace wave {
 
 class WaveCanvas;
-class TraceCanvas;
-class TraceSignalBrowser;
 
 [[nodiscard]] WAVEWIDGETS_API QString preferredProjectLoadPath(
     const QString& requestedPath);
@@ -75,32 +64,13 @@ public:
         QString projectFile = {},
         QWidget* parent = nullptr,
         std::optional<std::size_t> initialScenarioIndex = std::nullopt,
-        bool loadFirstTrace = false,
-        QString wellenReaderExecutable = {});
-    MainWindow(Project project, QString projectFile, QWidget* parent,
-        std::optional<std::size_t> initialScenarioIndex, bool loadFirstTrace,
-        QString wellenReaderExecutable, QString recoveryScope);
+        QString recoveryScope = {});
     ~MainWindow() override;
 
     [[nodiscard]] const Project& project() const noexcept;
-    void requestCompareMode();
     void revealLocation(const QString& laneId, Tick tick);
     void revealMarker(const QString& markerId);
     void openEditMenuPreview();
-    Q_INVOKABLE bool canRevealSourceObject(
-        const QString& semanticId,
-        const QString& sourceFile,
-        int sourceLine,
-        int sourceColumn,
-        const QString& symbolName,
-        const QString& accessPath) const;
-    Q_INVOKABLE bool revealSourceObject(
-        const QString& semanticId,
-        const QString& sourceFile,
-        int sourceLine,
-        int sourceColumn,
-        const QString& symbolName,
-        const QString& accessPath);
     bool openSuiteProject(const QString& path);
     [[nodiscard]] QString automationSessionId() const { return automationSessionId_; }
     [[nodiscard]] QJsonObject automationSessionState() const;
@@ -109,15 +79,6 @@ public:
 
 signals:
     void closeAccepted();
-    void initialTraceReferenceLoaded(bool success, const QString& message);
-    void simulationSessionStateChanged(const QString& state);
-    void simulationBatchFinished(int succeeded, int failed, int cancelled);
-    void sourceNavigationRequested(
-        const QString& sourceFile,
-        int sourceLine,
-        int sourceColumn,
-        const QString& semanticId,
-        const QString& kind);
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
@@ -154,27 +115,6 @@ private slots:
     void relationCellChanged(int row, int column);
     void removeSelectedRelation();
     void exportArtifacts();
-    void importTrace();
-    void cancelTraceImport();
-    void alignImportedTrace();
-    void autoMapImportedTrace();
-    void traceMappingCellChanged(int row, int column);
-    void finishTraceImport();
-    void finishFstSignalLoad();
-    void runSimulation();
-    void runAllSimulationScenarios();
-    void stopSimulation();
-    void runCompare();
-    void revealCompareDifference(int row, int column);
-    void exportCompareReport();
-    void addValueSimulationCheck();
-    void addStableSimulationCheck();
-    void addEdgeResponseSimulationCheck();
-    void editSelectedSimulationCheck();
-    void removeSelectedSimulationCheck();
-    void runSimulationChecks();
-    void revealSimulationBatchResult(int row, int column);
-    void revealSimulationCheckOutcome(int row, int column);
     void exportPinloomEntry();
     void startAutosave();
     void finishAutosave();
@@ -293,9 +233,6 @@ private:
     void populateBottomTables();
     void populateRelationTable();
     void populateValidationTable();
-    void populateTraceMappingTable();
-    void populateCompareTable();
-    void populateSimulationCheckTable();
     [[nodiscard]] QString selectedLaneIdForEditing() const;
     [[nodiscard]] bool commitPendingEdits();
     void addQuickLane(LaneKind kind);
@@ -329,15 +266,6 @@ private:
     void updateLaneOrderActions();
     void updateWaveContext();
     void updateSegmentActions();
-    void invalidateCompareResult();
-    void invalidateSimulationCheckResult();
-    void addSimulationCheck(SimulationCheckKind kind);
-    [[nodiscard]] std::optional<SimulationCheckDefinition>
-    promptSimulationCheck(
-        SimulationCheckKind initialKind,
-        const SimulationCheckDefinition* existing = nullptr);
-    [[nodiscard]] std::optional<std::size_t>
-    selectedSimulationCheckIndex() const;
     void scheduleAutosave();
     [[nodiscard]] QString synchronizeDirtyState();
     void resetEditTracking(bool clean);
@@ -354,62 +282,7 @@ private:
     bool confirmDiscardChanges();
     [[nodiscard]] Scenario* activeScenario() noexcept;
     [[nodiscard]] const Scenario* activeScenario() const noexcept;
-    [[nodiscard]] ImportedTrace* activeTraceReference() noexcept;
-    [[nodiscard]] const ImportedTrace* activeTraceReference() const noexcept;
-    [[nodiscard]] QString resolvedTracePath(const ImportedTrace& trace) const;
-    [[nodiscard]] QString storedTracePath(const QString& absolutePath) const;
-    void startTraceImport(
-        const QString& path,
-        TraceFormat format,
-        std::string traceId,
-        Tick offset,
-        bool addReference);
-    void initializeTraceVisibility(
-        const std::optional<std::set<std::string>>& preferred = std::nullopt);
-    void refreshTraceViews();
-    void startPendingFstSignalLoad();
-    void cancelActiveFstSignalLoad(bool pause);
-    [[nodiscard]] std::set<std::string> requiredFstSignalIds() const;
-    [[nodiscard]] bool requiredFstSignalsLoaded() const;
-    void updateFstLoadStatus();
-    void loadFirstTraceReference();
-    void configureSimulationSession();
-    void loadStoredSimulationScenarios();
-    [[nodiscard]] StimulusScenarioViewState activeSimulationViewState() const;
-    [[nodiscard]] bool persistActiveSimulationScenario(QString* error = nullptr);
-    void createSimulationScenario();
-    void renameSimulationScenario();
-    void deleteSimulationScenario();
-    void updateSimulationScenarioActions();
-    void updateSimulationBatchView();
-    void updateSimulationClockButton();
-    void updateSimulationStubButton();
     void editClockById(const std::string& clockId);
-    void updateSimulationControls(const QString& detail = {});
-    void updateActiveActualSignal(const QString& signalId);
-    void updateSourceNavigationControls();
-    void navigateActiveActualSignalToDeclaration();
-    [[nodiscard]] std::vector<SimulationSourceBinding> activeSourceBindings() const;
-    void requestSourceNavigation(const SimulationSourceLink& link, const std::string& semanticId);
-    [[nodiscard]] bool exportSimulationStimulus(QString& error);
-    [[nodiscard]] bool exportSimulationStimulus(
-        const Scenario& scenario,
-        const StimulusScenarioViewState& view,
-        QString& error);
-    void startNextSimulationBatchScenario();
-    void finishSimulationBatchScenario(
-        std::size_t scenarioIndex,
-        quint64 batchGeneration,
-        SimulationRunReport report);
-    void finishSimulationBatch();
-    [[nodiscard]] bool showSimulationBatchResult(
-        std::size_t scenarioIndex,
-        QString& error);
-    void finishSimulationRun(SimulationRunReport report);
-    [[nodiscard]] bool applySimulationResult(
-        SimulationRunReport& report,
-        QString& error);
-
     Project project_;
     QString projectFile_;
     const QString recoveryScope_;
@@ -436,30 +309,7 @@ private:
     QTableWidget* eventTable_{nullptr};
     QTableWidget* relationTable_{nullptr};
     QTableWidget* validationTable_{nullptr};
-    QTableWidget* traceMappingTable_{nullptr};
-    TraceCanvas* traceCanvas_{nullptr};
-    TraceCanvas* compareTraceCanvas_{nullptr};
-    TraceSignalBrowser* traceSignalBrowser_{nullptr};
-    QSplitter* simulationResultSplitter_{nullptr};
-    QSplitter* simulationActualSplitter_{nullptr};
     QTabWidget* bottomTabs_{nullptr};
-    QWidget* tracePanel_{nullptr};
-    QWidget* comparePanel_{nullptr};
-    QTabWidget* simulationReviewTabs_{nullptr};
-    QTableWidget* compareTable_{nullptr};
-    QComboBox* compareXCombo_{nullptr};
-    QLineEdit* compareToleranceEdit_{nullptr};
-    QLineEdit* compareMaskEdit_{nullptr};
-    QCheckBox* compareRelationOnly_{nullptr};
-    QCheckBox* compareSelectionOnly_{nullptr};
-    QLabel* compareSummary_{nullptr};
-    QWidget* simulationCheckPanel_{nullptr};
-    QTableWidget* simulationCheckTable_{nullptr};
-    QLabel* simulationCheckSummary_{nullptr};
-    QAction* editSimulationCheckAction_{nullptr};
-    QAction* removeSimulationCheckAction_{nullptr};
-    QProgressBar* traceProgress_{nullptr};
-    QLabel* traceSummary_{nullptr};
     QLabel* scenarioSelectorLabel_{nullptr};
     QComboBox* scenarioSelector_{nullptr};
     QAction* scenarioSelectorLabelAction_{nullptr};
@@ -515,24 +365,6 @@ private:
     QAction* rangeEditPaletteAction_{nullptr};
     QAction* relationAction_{nullptr};
     QAction* exportAction_{nullptr};
-    QAction* importTraceAction_{nullptr};
-    QAction* cancelTraceAction_{nullptr};
-    QAction* runSimulationAction_{nullptr};
-    QAction* runAllSimulationScenariosAction_{nullptr};
-    QAction* stopSimulationAction_{nullptr};
-    QAction* runSimulationCompareAction_{nullptr};
-    QAction* runSimulationChecksAction_{nullptr};
-    QAction* simulationSourceAction_{nullptr};
-    QMenu* simulationDeclarationsMenu_{nullptr};
-    QAction* createSimulationScenarioAction_{nullptr};
-    QAction* renameSimulationScenarioAction_{nullptr};
-    QAction* deleteSimulationScenarioAction_{nullptr};
-    QLabel* simulationBatchSummary_{nullptr};
-    QTableWidget* simulationBatchTable_{nullptr};
-    QToolButton* simulationStubButton_{nullptr};
-    QToolButton* simulationClockButton_{nullptr};
-    QToolButton* simulationDriversButton_{nullptr};
-    QAction* compareModeAction_{nullptr};
     QMenu* editMenu_{nullptr};
     QMenu* segmentMenu_{nullptr};
     QMenu* recentProjectsMenu_{nullptr};
@@ -540,28 +372,6 @@ private:
     QAction* goToTimeAction_{nullptr};
     QAction* pinloomAction_{nullptr};
     bool populatingTables_{false};
-    bool populatingTraceMapping_{false};
-    std::optional<TraceIndex> traceIndex_;
-    std::optional<CompareResult> compareResult_;
-    std::optional<SimulationCheckReport> simulationCheckResult_;
-    std::set<std::string> traceVisibleSignalIds_;
-    bool traceVisibilityCustomized_{false};
-    std::string activeTraceId_;
-    std::string activeActualSignalId_;
-    QString pendingTracePath_;
-    std::string pendingTraceId_;
-    TraceFormat pendingTraceFormat_{TraceFormat::Vcd};
-    Tick pendingTraceOffset_{0};
-    bool pendingTraceAddsReference_{false};
-    std::uint64_t traceGeneration_{0};
-    std::shared_ptr<std::atomic_bool> traceCancelFlag_;
-    QFutureWatcher<std::shared_ptr<TraceParseResult>>* traceWatcher_{nullptr};
-    QString wellenReaderExecutable_;
-    std::shared_ptr<std::atomic_bool> fstSignalLoadCancelFlag_;
-    QFutureWatcher<std::shared_ptr<TraceSignalLoadResult>>* fstSignalLoadWatcher_{nullptr};
-    bool fstSignalLoadPaused_{false};
-    bool fstComparePending_{false};
-    bool fstChecksPending_{false};
     QTimer* scenarioLocationMemoryTimer_{nullptr};
     QTimer* autosaveTimer_{nullptr};
     QFutureWatcher<QPair<quint64, QString>>* autosaveWatcher_{nullptr};
@@ -584,33 +394,6 @@ private:
     std::uint64_t scheduledProjectFileWatchGeneration_{0};
     std::uint64_t externalLaneHighlightGeneration_{0};
     int transientProjectFileRetryCount_{0};
-    bool reloadTraceAfterCurrent_{false};
-    bool compareModeRequested_{false};
-    bool simulationResultMode_{false};
-    QLabel* simulationStateLabel_{nullptr};
-    std::optional<SimulationRunRequest> simulationRequest_;
-    std::optional<ZeroSlackModuleManifest> simulationManifest_;
-    SimulationSessionStateMachine simulationStateMachine_;
-    SimulationBatchRun simulationBatchRun_;
-    std::unique_ptr<VerilatorSimulationRunner> simulationRunner_;
-    QString simulationSessionError_;
-    QString simulationStateDetail_;
-    QString simulationScenarioDirectory_;
-    std::string defaultSimulationScenarioId_;
-    std::map<std::string, QString> simulationScenarioPaths_;
-    std::map<std::string, StimulusScenarioViewState> simulationScenarioViews_;
-    quint64 simulationGeneration_{0};
-    quint64 simulationBatchGeneration_{0};
-    struct BatchWaveformResult {
-        SimulationRunReport simulation;
-        QString checks;
-        QString comparison;
-    };
-    BatchWaveformResult* activeBatchWaveformResult();
-    std::map<std::size_t, BatchWaveformResult> simulationBatchReports_;
-    std::optional<std::size_t> simulationBatchReturnScenarioIndex_;
-    QString simulationBatchResultDirectory_;
-    bool simulationStopRequested_{false};
     QString pendingRevealLaneId_;
     std::optional<Tick> pendingRevealTick_;
     ProjectFileRevision loadedProjectRevision_;

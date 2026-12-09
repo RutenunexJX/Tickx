@@ -1,7 +1,6 @@
 #include "ui_controls.h"
 #include "main_window.h"
 #include "wave_canvas.h"
-#include "trace_canvas.h"
 #include "waveform_view.h"
 #include "wave/model.h"
 
@@ -326,10 +325,9 @@ private slots:
         const auto appFont = qApp->font();
         const auto appSheet = qApp->styleSheet();
         wave::WaveCanvas canvas;
-        wave::TraceCanvas trace;
         wave::WaveformView light;
         wave::WaveformView dark;
-        for (QAbstractScrollArea* view : std::array<QAbstractScrollArea*, 4>{&canvas, &trace, &light, &dark}) {
+        for (QAbstractScrollArea* view : std::array<QAbstractScrollArea*, 3>{&canvas, &light, &dark}) {
             QVERIFY(qobject_cast<ElaScrollBar*>(view->horizontalScrollBar()));
             QVERIFY(qobject_cast<ElaScrollBar*>(view->verticalScrollBar()));
         }

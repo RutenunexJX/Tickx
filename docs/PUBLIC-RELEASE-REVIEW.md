@@ -38,13 +38,6 @@ changes made after this review.
 - Changed PowerShell packaging scripts passed the PowerShell parser.
 - During initial preparation, no application build, full runtime regression,
   formal repackaging, push, history rewrite or visibility change was performed.
-- Both CMake and Python notice verifiers accepted the complete inventory and
-  Windows line endings, and rejected changed Cargo.lock, changed license text
-  and missing license text in isolated copies (10 checks in total).
-- All 42 locked crate archives matched Cargo.lock checksums before their license
-  texts were copied. The original third-party license bytes were preserved
-  except for normalizing text line endings.
-
 ## Publication instruction and remote inventory
 
 On 2026-10-04 the maintainer explicitly requested pushing the prepared changes

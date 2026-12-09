@@ -9,7 +9,7 @@
 ```
 
 输出为 `wave-workbench.capabilities/v1` JSON。`compatibilityCommands` 中带有
-`compatibilityAdapter: true` 的 `generate`、`compare` 和 `bridge` 命令会转发到同目录中的旧工具；
+`compatibilityAdapter: true` 的 `generate` 和 `bridge` 命令会转发到同目录中的工具；
 它们保留旧工具的文本输出和退出码。其余命令使用结构化 JSON 输出与统一退出码。
 
 ## 2. 检查示例工程
@@ -44,14 +44,13 @@
 
 ```powershell
 .\wave-cli.exe generate .\examples\handshake\project.wave.json .\generated
-.\wave-cli.exe compare .\examples\handshake\project.wave.json .\compare
 .\wave-cli.exe bridge describe `
   .\examples\handshake\project.wave.json .\workspace-manifest.json
 ```
 
 从 0.15.10 或更早版本升级时，请选用新的导出目录。若目录中有当前场景的旧版产物，`generate` 返回退出码 4 并给出文件名。要保留这些文件并原地更新 SVG 和 PNG，可显式传入 `--images-only`。
 
-既有脚本仍可直接调用 `wave-generate.exe`、`wave-compare.exe` 和 `wave-bridge.exe`。
+既有脚本仍可直接调用 `wave-generate.exe` 和 `wave-bridge.exe`。
 完整参数、JSON 字段、选择器和退出码见 [automation-cli.md](automation-cli.md)。
 
 ## 5. 在源码仓库中生成 Windows 便携包
@@ -68,5 +67,5 @@ powershell -NoProfile -ExecutionPolicy Bypass `
 ```
 
 脚本只删除输出目录中同版本、同名称的旧便携目录、ZIP 和校验文件。它通过 CMake 的
-`Portable` 安装组件收集五个可执行程序、CLI 文档、最小 operation 示例和 handshake 工程，
+`Portable` 安装组件收集四个可执行程序、CLI 文档、最小 operation 示例和 handshake 工程，
 再调用所选 Qt Kit 的 `windeployqt.exe` 收集运行库。

@@ -29,10 +29,6 @@ enum class Radix {
     Hexadecimal,
 };
 
-enum class LaneValueEncoding {
-    ProjectLiteral,
-    BinaryTrace,
-};
 
 enum class ClockOverrideMode {
     Gated,
@@ -201,17 +197,6 @@ private:
     std::shared_ptr<ScenarioAddressState> addressState_;
 };
 
-struct ImportedTrace {
-    std::string id;
-    std::string path;
-    std::string format;
-    Tick offset{0};
-    std::map<std::string, std::string> signalMapping;
-    JsonExtensions extensions;
-
-    [[nodiscard]] bool operator==(const ImportedTrace&) const = default;
-};
-
 struct LinkedResource {
     std::string kind;
     std::string path;
@@ -232,7 +217,6 @@ struct Project {
     TimeBase timeBase;
     std::vector<ClockDomain> clockDomains;
     std::vector<Scenario> scenarios;
-    std::vector<ImportedTrace> importedTraces;
     std::vector<LinkedResource> linkedResources;
     JsonExtensions exportSettings;
     JsonExtensions extensions;
@@ -265,8 +249,7 @@ inline constexpr std::string_view BusTextPrefix = "text:";
 [[nodiscard]] std::optional<std::string_view> busTextLabel(std::string_view value) noexcept;
 [[nodiscard]] std::optional<std::string> laneValueBits(
     const Lane& lane,
-    std::string_view value,
-    LaneValueEncoding encoding = LaneValueEncoding::ProjectLiteral);
+    std::string_view value);
 [[nodiscard]] std::optional<ClockOverrideMode> clockOverrideModeFromString(
     std::string_view text) noexcept;
 [[nodiscard]] std::string_view toString(ClockOverrideMode mode) noexcept;

@@ -6,7 +6,6 @@
 #include "ElaComboBox.h"
 #include "ElaComboBoxStyle.h"
 #include "ElaDoubleSpinBox.h"
-#include "ElaDrawerArea.h"
 #include "ElaLineEdit.h"
 #include "ElaLineEditStyle.h"
 #include "ElaListView.h"
@@ -39,7 +38,6 @@
 #include <QProxyStyle>
 #include <QShowEvent>
 #include <QSettings>
-#include <QSplitter>
 #include <QStyleFactory>
 #include <QStyleHints>
 #include <QStyleOption>
@@ -858,61 +856,6 @@ QTreeWidget* tree(QWidget* parent)
     style->setItemHeight(controlHeight(w));
     attachStyle(w, style); w->header()->setStyle(style); prepareView(w);
     return w;
-}
-QWidget* collapsibleSection(const QString& title, QWidget* content,
-    const QString& objectName, QSplitter* parent)
-{
-    initialize();
-    auto* panel = new ElaDrawerArea(parent);
-    panel->setObjectName(objectName);
-    panel->setProperty("waveEla", true);
-    panel->setHeaderHeight(waveformMetrics().panelHeaderHeight);
-    panel->setBorderRadius(4);
-    auto* label = text(title, panel);
-    label->setObjectName(objectName + QStringLiteral("Label"));
-    label->setContentsMargins(8, 0, 8, 0);
-    label->setAttribute(Qt::WA_TransparentForMouseEvents);
-    panel->setDrawerHeader(label);
-    label->parentWidget()->setAccessibleName(title);
-    panel->addDrawer(content);
-    panel->setExpanded(true, false);
-    const auto key = QStringLiteral("waveWorkbench/simulation-layout/v1/") + objectName + QStringLiteral("/expanded");
-    QObject::connect(panel, &ElaDrawerArea::expandStateAboutToChange, panel,
-        [panel, parent](bool expanded) {
-            if (!expanded) panel->setProperty("waveExpandedHeight", panel->height());
-            else {
-                panel->setMaximumHeight(QWIDGETSIZE_MAX);
-                auto sizes = parent->sizes();
-                const int index = parent->indexOf(panel);
-                if (index >= 0 && index < sizes.size()) {
-                    sizes[index] = std::max(panel->getHeaderHeight() + 80,
-                        panel->property("waveExpandedHeight").toInt());
-                    parent->setSizes(sizes);
-                }
-            }
-        });
-    const auto settle = [panel](bool expanded) {
-        panel->setMaximumHeight(expanded ? QWIDGETSIZE_MAX : panel->getHeaderHeight());
-    };
-    QObject::connect(panel, &ElaDrawerArea::drawerAnimationFinished, panel, settle);
-    QObject::connect(panel, &ElaDrawerArea::expandStateChanged, panel,
-        [panel, settle, key](bool expanded) {
-            if (!panel->isDrawerAnimating()) settle(expanded);
-            QSettings{}.setValue(key, expanded);
-        });
-    // Restore after the splitter's initial children and default sizes exist.
-    const bool expanded = QSettings{}.value(key, true).toBool();
-    QTimer::singleShot(0, panel, [panel, expanded] { panel->setExpanded(expanded, false); });
-    return panel;
-}
-
-void rememberSplitterLayout(QSplitter* splitter)
-{
-    const auto key = QStringLiteral("waveWorkbench/simulation-layout/v1/") + splitter->objectName();
-    const auto state = QSettings{}.value(key).toByteArray();
-    if (!state.isEmpty()) splitter->restoreState(state);
-    QObject::connect(splitter, &QSplitter::splitterMoved, splitter,
-        [splitter, key] { QSettings{}.setValue(key, splitter->saveState()); });
 }
 QTableWidget* table(QWidget* parent)
 {

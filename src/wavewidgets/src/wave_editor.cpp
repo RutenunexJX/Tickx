@@ -42,7 +42,6 @@ void assignProject(wave::Project& destination, const wave::Project& source)
     destination.schemaVersion = source.schemaVersion;
     destination.name = source.name;
     destination.clockDomains = source.clockDomains;
-    destination.importedTraces = source.importedTraces;
     destination.linkedResources = source.linkedResources;
     destination.exportSettings = source.exportSettings;
     destination.extensions = source.extensions;

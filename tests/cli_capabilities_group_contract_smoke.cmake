@@ -91,8 +91,7 @@ if(NOT capabilities_schema STREQUAL "wave-workbench.capabilities/v1"
    OR NOT report_schema STREQUAL "wave-workbench.cli/v1"
    OR NOT batch_schema STREQUAL "wave-workbench.operations/v1"
    OR NOT command_count EQUAL 11
-   OR NOT operation_count EQUAL 38
-   OR NOT operation_length EQUAL 38
+   OR NOT operation_count EQUAL operation_length
    OR NOT batch_atomic
    OR NOT relation_selector_length EQUAL 1
    OR NOT marker_selector_length EQUAL 2

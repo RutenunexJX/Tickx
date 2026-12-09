@@ -11,7 +11,7 @@ Waveform image export
 
 Existing user data
   The legacy WaveWorkbench / Wave Workbench settings and recovery identity is retained.
-  Existing .wave.json projects, CLI commands, environment variables and wavewidgets ABI are compatible.
+  Existing .wave.json projects and the wavewidgets ABI are supported.
 
 Private UI runtime
   wavewidgets.dll and WaveWorkbenchEla.dll must be deployed together.
@@ -25,16 +25,9 @@ Primary automation entry point
 
 Compatibility tools
   wave-cli.exe generate <wave-generate arguments...>
-  wave-cli.exe compare <wave-compare arguments...>
   wave-cli.exe bridge <wave-bridge arguments...>
 
-Experimental simulation runner
-  wave-sim-runner.exe --help
-  wave-sim-runner.exe probe --pretty
-  The runner consumes Module Manifest and Stimulus Scenario contracts.
-  Simulation Result and the embedded Simulation Workspace integrate this path with the UI.
-
-The legacy wave-generate.exe, wave-compare.exe and wave-bridge.exe entry points
+The legacy wave-generate.exe and wave-bridge.exe entry points
 remain installed for existing scripts. The wave-cli compatibility adapters
 forward their arguments, text output and exit codes without translation.
 
@@ -42,7 +35,6 @@ Documentation
   docs\cli-quick-start.md
   docs\automation-cli.md
   docs\integration-contracts.md
-  docs\simulation-runner.md
   docs\project-format.md
 
 Minimal operation example
@@ -60,8 +52,3 @@ Requirements
   64-bit Windows 10 or Windows 11. Installation is not required.
   Qt and compiler runtime libraries were collected by windeployqt when this
   package was generated from the source repository.
-
-On-demand FST reader
-  wave-wellen-reader.exe
-  FST metadata is indexed first; transition data is decoded only for selected
-  or mapped signals. See docs\fst-reader.md for limits and attribution.

@@ -27,17 +27,16 @@ else()
     set(executable_suffix "")
 endif()
 foreach(executable IN ITEMS
-    Tickx wave-cli wave-generate wave-compare wave-bridge wave-sim-runner
-    wave-wellen-reader)
+    Tickx wave-cli wave-generate wave-bridge)
     if(NOT EXISTS "${OUTPUT}/${executable}${executable_suffix}")
         message(FATAL_ERROR
             "Portable install omitted ${executable}${executable_suffix}")
     endif()
 endforeach()
 
-foreach(obsolete_gui IN ITEMS wave-workbench WaveWorkbench)
-    if(EXISTS "${OUTPUT}/${obsolete_gui}${executable_suffix}")
-        message(FATAL_ERROR "Portable install retained obsolete GUI ${obsolete_gui}")
+foreach(obsolete_executable IN ITEMS wave-workbench WaveWorkbench wave-sim-runner wave-compare wave-wellen-reader)
+    if(EXISTS "${OUTPUT}/${obsolete_executable}${executable_suffix}")
+        message(FATAL_ERROR "Portable install retained obsolete program ${obsolete_executable}")
     endif()
 endforeach()
 
@@ -66,18 +65,11 @@ foreach(document IN ITEMS
     docs/automation-cli.md
     docs/cli-quick-start.md
     docs/integration-contracts.md
-    docs/simulation-runner.md
     docs/project-format.md
-    docs/fst-reader.md
     docs/examples/quick-start.operations.json
     schemas/automation/v1/capabilities.schema.json
     schemas/automation/v1/report.schema.json
     schemas/automation/v1/operation-batch.schema.json
-    schemas/stimulus/v1/stimulus-scenario.schema.json
-    schemas/stimulus/v2/stimulus-scenario.schema.json
-    schemas/stimulus/v3/stimulus-scenario.schema.json
-    schemas/stimulus/v4/stimulus-scenario.schema.json
-    schemas/stimulus/v5/stimulus-scenario.schema.json
     examples/handshake/project.wave.json)
     if(NOT EXISTS "${OUTPUT}/${document}")
         message(FATAL_ERROR "Portable install omitted ${document}")

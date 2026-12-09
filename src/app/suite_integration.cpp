@@ -82,8 +82,6 @@ QJsonObject projectModel(const QString& uri,
         {QStringLiteral("title"), QString::fromStdString(project.name)},
         {QStringLiteral("schemaVersion"), project.schemaVersion},
         {QStringLiteral("scenarios"), scenarios},
-        {QStringLiteral("traceCount"),
-         static_cast<int>(project.importedTraces.size())},
     };
 }
 
@@ -191,7 +189,7 @@ QJsonObject WaveSuiteIntegration::appDescriptor(
                   {QStringLiteral("library"), QStringLiteral("wavewidgets")},
                   {QStringLiteral("abi"), kWaveWidgetsAbiVersion},
                   {QStringLiteral("factory"),
-                   QStringLiteral("wavewidgets_create_simulation_workspace_v1")},
+                   QStringLiteral("wavewidgets_create_project_editor_v1")},
               }}
          }}},
     };

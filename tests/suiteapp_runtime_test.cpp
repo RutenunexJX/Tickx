@@ -181,7 +181,7 @@ private slots:
         QVERIFY(succeeded(described));
         QCOMPARE(resultObject(described).value(QStringLiteral("native")).toObject()
                      .value(QStringLiteral("factory")).toString(),
-                 QStringLiteral("wavewidgets_create_simulation_workspace_v1"));
+                 QStringLiteral("wavewidgets_create_project_editor_v1"));
         const auto opened = route([&] {
             return client.invokeAction(QStringLiteral("wave.project.open"), {}, projectUri(secondPath));
         });

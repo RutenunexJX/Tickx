@@ -215,22 +215,6 @@
             ]
         }
     ],
-    "importedTraces": [
-        {
-            "id": "trace-handshake-actual",
-            "path": "traces/handshake_actual.vcd",
-            "format": "vcd",
-            "offsetTick": "0",
-            "signalMapping": {
-                "lane-clk": "tb.dut.clk",
-                "lane-reset": "tb.dut.reset_n",
-                "lane-request": "tb.dut.req",
-                "lane-ack": "tb.dut.ack",
-                "lane-data": "tb.dut.data[7:0]",
-                "lane-state": "tb.dut.state[1:0]"
-            }
-        }
-    ],
     "linkedResources": [
         {
             "kind": "private-frame-sample",

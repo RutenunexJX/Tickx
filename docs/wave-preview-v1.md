@@ -7,9 +7,7 @@ wavewidgets_create_waveform_view_v1(parent, &view, error, errorCapacity);
 wavewidgets_set_waveform_preview_v1(view, json, byteCount, error, errorCapacity);
 ```
 
-旧的 `wavewidgets_create_simulation_workspace_v1` 及
-`wave-workbench.simulation-workspace/v1` 不变。轻量视图发布
-`wave-workbench.waveform-view/v1`，其 `wavewidgets.capabilities` 至少包含：
+轻量视图发布 `wave-workbench.waveform-view/v1`，其 `wavewidgets.capabilities` 至少包含：
 
 - `wave-preview/v1`
 - `generation-replace/v1`
@@ -19,9 +17,7 @@ wavewidgets_set_waveform_preview_v1(view, json, byteCount, error, errorCapacity)
 
 ## 所有权与模式
 
-调用方拥有 RTL 解析、符号推导和仿真事实。视图只校验、保存一份当前 payload 并绘制，不读取
-RTL、不启动工具链，也不把 Symbolic Preview 标记为 Simulated Result。`mode` 只能是
-`symbolic` 或 `simulated`；页面 badge、provenance 和无障碍摘要持续显示该区别。
+视图绘制宿主提供的通道和区间。历史 `mode` 值 `symbolic` 与 `simulated` 均可回读，界面分别显示 Symbolic Preview 和 Waveform Preview。来源标识随原始载荷保留。
 
 ## 最小 payload
 
@@ -75,9 +71,8 @@ RTL、不启动工具链，也不把 Symbolic Preview 标记为 Simulated Result
 
 ## View lifecycle and presentation
 
-The standalone app, full Simulation Workspace and lightweight Waveform View share rendering components.
-Preview never parses RTL or launches tools. Symbolic Preview and Simulated Result retain distinct provenance.
+The editor and static preview share rendering components.
 Compatible generation updates preserve stable lane selection, cursor and viewport; malformed, oversized,
 unknown-version and stale payloads do not replace valid content. Fit follows widget/splitter size until
-explicit user zoom. Host destruction and late trace completions must not access released widgets.
+explicit user zoom. The host owns the preview widget.
 Theme and density changes affect presentation without rebuilding the domain model.

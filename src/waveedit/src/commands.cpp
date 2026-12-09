@@ -20,37 +20,6 @@ bool isBlankText(const std::string_view value)
         });
 }
 
-bool isSupportedTraceFormat(
-    const std::string_view value)
-{
-    auto begin = value.begin();
-    auto end = value.end();
-    while (begin != end
-           && std::isspace(
-                  static_cast<unsigned char>(*begin))
-               != 0) {
-        ++begin;
-    }
-    while (end != begin
-           && std::isspace(
-                  static_cast<unsigned char>(
-                      *(end - 1)))
-               != 0) {
-        --end;
-    }
-    std::string normalized(begin, end);
-    std::transform(
-        normalized.begin(),
-        normalized.end(),
-        normalized.begin(),
-        [](const unsigned char character) {
-            return static_cast<char>(
-                std::tolower(character));
-        });
-    return normalized == "vcd"
-        || normalized == "csv"
-        || normalized == "fst";
-}
 
 bool actionControlsWaveform(const EventAction action)
 {
@@ -379,10 +348,6 @@ void CommandStack::clear() noexcept
     stateIds_.front() = nextStateId_++;
 }
 
-void CommandStack::visitTracePaths(const std::function<void(std::string&)>& visitor)
-{
-    for (auto& command : commands_) command->visitTracePaths(visitor);
-}
 
 bool CommandStack::canUndo() const noexcept
 {
@@ -2239,8 +2204,7 @@ RemoveLaneCommand::RemoveLaneCommand(
     Project& project,
     Scenario& scenario,
     std::string laneId)
-    : project_(&project)
-    , scenario_(&scenario)
+    : scenario_(&scenario)
     , laneId_(std::move(laneId))
     , beforeScenario_(scenario)
     , afterScenario_(scenario)
@@ -2291,50 +2255,17 @@ RemoveLaneCommand::RemoveLaneCommand(
         }
     }
 
-    const auto usedByAnotherScenario = std::any_of(
-        project.scenarios.begin(),
-        project.scenarios.end(),
-        [this, &scenario](const Scenario& candidate) {
-            return &candidate != &scenario && findLane(candidate, laneId_);
-        });
-    if (!usedByAnotherScenario) {
-        for (const auto& trace : project.importedTraces) {
-            const auto mapping = trace.signalMapping.find(laneId_);
-            if (mapping != trace.signalMapping.end()) {
-                removedTraceMappings_.push_back({trace.id, mapping->second});
-            }
-        }
-    }
+
 }
 
 void RemoveLaneCommand::redo()
 {
     *scenario_ = afterScenario_;
-    for (auto& trace : project_->importedTraces) {
-        const auto removed = std::any_of(
-            removedTraceMappings_.begin(),
-            removedTraceMappings_.end(),
-            [&trace](const TraceMapping& mapping) {
-                return mapping.traceId == trace.id;
-            });
-        if (removed) trace.signalMapping.erase(laneId_);
-    }
 }
 
 void RemoveLaneCommand::undo()
 {
     *scenario_ = beforeScenario_;
-    for (const auto& mapping : removedTraceMappings_) {
-        const auto trace = std::find_if(
-            project_->importedTraces.begin(),
-            project_->importedTraces.end(),
-            [&mapping](const ImportedTrace& candidate) {
-                return candidate.id == mapping.traceId;
-            });
-        if (trace != project_->importedTraces.end()) {
-            trace->signalMapping[laneId_] = mapping.signalId;
-        }
-    }
 }
 
 std::string RemoveLaneCommand::description() const
@@ -2346,8 +2277,7 @@ RemoveLanesCommand::RemoveLanesCommand(
     Project& project,
     Scenario& scenario,
     std::vector<std::string> laneIds)
-    : project_(&project)
-    , scenario_(&scenario)
+    : scenario_(&scenario)
     , laneIds_(std::move(laneIds))
     , beforeScenario_(scenario)
     , afterScenario_(scenario)
@@ -2423,54 +2353,17 @@ RemoveLanesCommand::RemoveLanesCommand(
             return selected(lane.id);
         });
 
-    for (const auto& laneId : laneIds_) {
-        const auto usedByAnotherScenario = std::any_of(
-            project.scenarios.begin(),
-            project.scenarios.end(),
-            [&scenario, &laneId](const Scenario& candidate) {
-                return &candidate != &scenario
-                    && findLane(candidate, laneId);
-            });
-        if (usedByAnotherScenario) continue;
-        for (const auto& trace : project.importedTraces) {
-            const auto mapping = trace.signalMapping.find(laneId);
-            if (mapping != trace.signalMapping.end()) {
-                removedTraceMappings_.push_back({
-                    trace.id,
-                    laneId,
-                    mapping->second,
-                });
-            }
-        }
-    }
+
 }
 
 void RemoveLanesCommand::redo()
 {
     *scenario_ = afterScenario_;
-    for (auto& trace : project_->importedTraces) {
-        for (const auto& mapping : removedTraceMappings_) {
-            if (mapping.traceId == trace.id) {
-                trace.signalMapping.erase(mapping.laneId);
-            }
-        }
-    }
 }
 
 void RemoveLanesCommand::undo()
 {
     *scenario_ = beforeScenario_;
-    for (const auto& mapping : removedTraceMappings_) {
-        const auto trace = std::find_if(
-            project_->importedTraces.begin(),
-            project_->importedTraces.end(),
-            [&mapping](const ImportedTrace& candidate) {
-                return candidate.id == mapping.traceId;
-            });
-        if (trace != project_->importedTraces.end()) {
-            trace->signalMapping[mapping.laneId] = mapping.signalId;
-        }
-    }
 }
 
 std::string RemoveLanesCommand::description() const
@@ -2478,214 +2371,6 @@ std::string RemoveLanesCommand::description() const
     return laneIds_.size() == 1
         ? "Remove lane"
         : "Remove selected signals";
-}
-
-RemoveTraceMappingAtIndexCommand::
-    RemoveTraceMappingAtIndexCommand(
-        Project& project,
-        const std::size_t traceIndex,
-        ImportedTrace expected,
-        std::string expectedLaneId)
-    : project_(&project)
-    , traceIndex_(traceIndex)
-    , expected_(std::move(expected))
-    , expectedLaneId_(std::move(expectedLaneId))
-{
-}
-
-void RemoveTraceMappingAtIndexCommand::redo()
-{
-    if (after_) {
-        project_->importedTraces = *after_;
-        return;
-    }
-    before_ = project_->importedTraces;
-    if (traceIndex_ >= project_->importedTraces.size()
-        || project_->importedTraces.at(traceIndex_)
-            != expected_) {
-        throw std::invalid_argument(
-            "imported trace repair reference is stale");
-    }
-    auto& trace = project_->importedTraces.at(traceIndex_);
-    if (trace.signalMapping.erase(expectedLaneId_) != 1) {
-        throw std::invalid_argument(
-            "imported trace mapping does not exist");
-    }
-    after_ = project_->importedTraces;
-}
-
-void RemoveTraceMappingAtIndexCommand::undo()
-{
-    if (!before_) {
-        throw std::runtime_error(
-            "imported trace mapping command has not been executed");
-    }
-    project_->importedTraces = *before_;
-}
-
-void RemoveTraceMappingAtIndexCommand::visitTracePaths(const std::function<void(std::string&)>& visitor)
-{
-    visitor(expected_.path);
-    for (auto* snapshot : {&before_, &after_}) {
-        if (*snapshot) for (auto& trace : **snapshot) visitor(trace.path);
-    }
-}
-
-std::string RemoveTraceMappingAtIndexCommand::description() const
-{
-    return "Remove invalid trace mapping";
-}
-
-bool RemoveTraceMappingAtIndexCommand::hasEffect() const noexcept
-{
-    return before_ && after_ && *before_ != *after_;
-}
-
-ChangeTraceIdentityAtIndexCommand::
-    ChangeTraceIdentityAtIndexCommand(
-        Project& project,
-        const std::size_t traceIndex,
-        ImportedTrace expected,
-        std::string replacementId)
-    : project_(&project)
-    , traceIndex_(traceIndex)
-    , expected_(std::move(expected))
-    , replacementId_(std::move(replacementId))
-{
-}
-
-void ChangeTraceIdentityAtIndexCommand::redo()
-{
-    if (after_) {
-        project_->importedTraces = *after_;
-        return;
-    }
-    before_ = project_->importedTraces;
-    if (traceIndex_ >= project_->importedTraces.size()
-        || project_->importedTraces.at(traceIndex_)
-            != expected_) {
-        throw std::invalid_argument(
-            "imported trace repair reference is stale");
-    }
-    if (replacementId_.empty()) {
-        throw std::invalid_argument(
-            "replacement imported trace identity is empty");
-    }
-    const auto duplicate = std::any_of(
-        project_->importedTraces.begin(),
-        project_->importedTraces.end(),
-        [this](const ImportedTrace& trace) {
-            return &trace
-                    != &project_->importedTraces.at(traceIndex_)
-                && trace.id == replacementId_;
-        });
-    if (duplicate) {
-        throw std::invalid_argument(
-            "replacement imported trace identity is already in use");
-    }
-    project_->importedTraces.at(traceIndex_).id =
-        replacementId_;
-    after_ = project_->importedTraces;
-}
-
-void ChangeTraceIdentityAtIndexCommand::undo()
-{
-    if (!before_) {
-        throw std::runtime_error(
-            "imported trace identity command has not been executed");
-    }
-    project_->importedTraces = *before_;
-}
-
-void ChangeTraceIdentityAtIndexCommand::visitTracePaths(const std::function<void(std::string&)>& visitor)
-{
-    visitor(expected_.path);
-    for (auto* snapshot : {&before_, &after_}) {
-        if (*snapshot) for (auto& trace : **snapshot) visitor(trace.path);
-    }
-}
-
-std::string ChangeTraceIdentityAtIndexCommand::description() const
-{
-    return "Repair imported trace identity";
-}
-
-bool ChangeTraceIdentityAtIndexCommand::hasEffect() const noexcept
-{
-    return before_ && after_ && *before_ != *after_;
-}
-
-ChangeTraceSourceAtIndexCommand::
-    ChangeTraceSourceAtIndexCommand(
-        Project& project,
-        const std::size_t traceIndex,
-        ImportedTrace expected,
-        std::string replacementPath,
-        std::string replacementFormat)
-    : project_(&project)
-    , traceIndex_(traceIndex)
-    , expected_(std::move(expected))
-    , replacementPath_(std::move(replacementPath))
-    , replacementFormat_(std::move(replacementFormat))
-{
-}
-
-void ChangeTraceSourceAtIndexCommand::redo()
-{
-    if (after_) {
-        project_->importedTraces = *after_;
-        return;
-    }
-    before_ = project_->importedTraces;
-    if (traceIndex_ >= project_->importedTraces.size()
-        || project_->importedTraces.at(traceIndex_)
-            != expected_) {
-        throw std::invalid_argument(
-            "imported trace repair reference is stale");
-    }
-    if (replacementPath_.empty()
-        || isBlankText(replacementPath_)) {
-        throw std::invalid_argument(
-            "replacement imported trace path is empty");
-    }
-    if (!isSupportedTraceFormat(
-            replacementFormat_)) {
-        throw std::invalid_argument(
-            "replacement imported trace format is unsupported");
-    }
-    auto& trace =
-        project_->importedTraces.at(traceIndex_);
-    trace.path = replacementPath_;
-    trace.format = replacementFormat_;
-    after_ = project_->importedTraces;
-}
-
-void ChangeTraceSourceAtIndexCommand::undo()
-{
-    if (!before_) {
-        throw std::runtime_error(
-            "imported trace source command has not been executed");
-    }
-    project_->importedTraces = *before_;
-}
-
-void ChangeTraceSourceAtIndexCommand::visitTracePaths(const std::function<void(std::string&)>& visitor)
-{
-    visitor(expected_.path);
-    visitor(replacementPath_);
-    for (auto* snapshot : {&before_, &after_}) {
-        if (*snapshot) for (auto& trace : **snapshot) visitor(trace.path);
-    }
-}
-
-std::string ChangeTraceSourceAtIndexCommand::description() const
-{
-    return "Repair imported trace source";
-}
-
-bool ChangeTraceSourceAtIndexCommand::hasEffect() const noexcept
-{
-    return before_ && after_ && *before_ != *after_;
 }
 
 MoveLaneCommand::MoveLaneCommand(

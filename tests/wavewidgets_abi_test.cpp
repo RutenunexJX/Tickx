@@ -1,11 +1,6 @@
-#include "main_window.h"
-#include "trace_canvas.h"
-#include "trace_signal_browser.h"
-#include "wave_canvas.h"
 #include "waveform_theme.h"
 #include "ui_controls.h"
 #include "waveform_view.h"
-#include "wave/project_io.h"
 #include "wave/widgets.h"
 
 #include <QApplication>
@@ -44,247 +39,20 @@ void check(const bool condition, const char* message)
 int main(int argc, char** argv)
 {
     QApplication application(argc, argv);
-    const QString projectPath = QDir(QString::fromUtf8(WAVE_SOURCE_DIR))
-        .absoluteFilePath(QStringLiteral("examples/handshake/project.wave.json"));
-    const auto loaded = wave::loadProjectFile(projectPath);
-    check(loaded.ok(), "reference project contract loads");
-
     QWidget owner;
-    // The small editor does not open files or start a simulator. Its state crosses
-    // the DLL boundary only through the existing public project JSON contract.
-    if (loaded.ok()) {
-        const auto payload = wave::serializeProject(*loaded.project);
-        QWidget* editor = nullptr;
-        std::array<char, 2048> message{};
-        check(wavewidgets_create_stimulus_editor_v1(payload.constData(), payload.size(),
-                  "incompatible-qt", &owner, &editor, message.data(), message.size()) != 0 && !editor,
-              "stimulus editor rejects a mismatched Qt ABI");
-        check(wavewidgets_create_stimulus_editor_v1(payload.constData(), payload.size(),
-                  QT_VERSION_STR, &owner, &editor, message.data(), message.size()) == 0 && editor,
-              "in-memory stimulus editor is created");
-        if (editor) {
-            check(editor->parentWidget() == &owner && !editor->isWindow(), "stimulus editor is embedded");
-            check(editor->property("wavewidgets.contract").toString() == QString::fromLatin1(wave::kStimulusEditorContract),
-                  "stimulus editor publishes its contract");
-            size_t required = 0;
-            check(wavewidgets_stimulus_project_v1(editor, nullptr, 0, &required, message.data(), message.size()) == 0 && required > 1,
-                  "stimulus snapshot reports buffer size");
-            QByteArray snapshot(static_cast<qsizetype>(required), '\0');
-            check(wavewidgets_stimulus_project_v1(editor, snapshot.data(), 1, &required, message.data(), message.size()) != 0,
-                  "stimulus snapshot rejects a short buffer");
-            check(wavewidgets_stimulus_project_v1(editor, snapshot.data(), snapshot.size(), &required, message.data(), message.size()) == 0,
-                  "stimulus snapshot copies the project");
-            const auto roundTrip = wave::deserializeProject(snapshot.chopped(1));
-            check(roundTrip.ok() && roundTrip.project->scenarios.size() == 1,
-                  "stimulus snapshot remains a valid project");
-            auto* canvas = editor->findChild<wave::WaveCanvas*>(QStringLiteral("stimulusCanvas"));
-            auto* undo = editor->findChild<QPushButton*>(QStringLiteral("stimulusUndo"));
-            auto* redo = editor->findChild<QPushButton*>(QStringLiteral("stimulusRedo"));
-            auto next = *loaded.project;
-            next.scenarios.front().duration *= 2;
-            const auto nextPayload = wave::serializeProject(next);
-            check(wavewidgets_update_stimulus_editor_v1(editor, nextPayload.constData(), nextPayload.size(), message.data(), message.size()) == 0,
-                  "timing update succeeds through the public ABI");
-            check(canvas == editor->findChild<wave::WaveCanvas*>(QStringLiteral("stimulusCanvas")), "timing retains canvas identity");
-            const auto readProject = [&] {
-                size_t size = 0;
-                wavewidgets_stimulus_project_v1(editor, nullptr, 0, &size, message.data(), message.size());
-                QByteArray data(static_cast<qsizetype>(size), '\0');
-                wavewidgets_stimulus_project_v1(editor, data.data(), data.size(), &size, message.data(), message.size());
-                return wave::deserializeProject(data.chopped(1));
-            };
-            check(undo && undo->isEnabled(), "timing change is undoable");
-            if (undo) undo->click();
-            auto restored = readProject();
-            check(restored.ok() && *restored.project == *loaded.project, "undo restores the complete prior stimulus");
-            if (redo) redo->click();
-            restored = readProject();
-            check(restored.ok() && *restored.project == next, "redo restores new timing");
-            auto invalid = next;
-            invalid.scenarios.front().id = "another-scenario";
-            const auto invalidPayload = wave::serializeProject(invalid);
-            check(wavewidgets_update_stimulus_editor_v1(editor, invalidPayload.constData(), invalidPayload.size(), message.data(), message.size()) != 0,
-                  "timing update rejects unrelated scenario identities");
-            restored = readProject();
-            check(restored.ok() && *restored.project == next, "rejected update preserves the current drawing");
-            delete editor;
-        }
-        size_t required = 0;
-        check(wavewidgets_stimulus_project_v1(&owner, nullptr, 0, &required, message.data(), message.size()) != 0,
-              "stimulus snapshot rejects a widget from another contract");
-    }
-    QWidget* workspace = nullptr;
     std::array<char, 2048> error{};
-    const int result = wavewidgets_create_simulation_workspace_v1(
-        projectPath.toUtf8().constData(),
-        &owner,
-        &workspace,
-        error.data(),
-        error.size());
-    check(wavewidgets_abi_version() == wave::kWaveWidgetsAbiVersion,
-          "runtime ABI matches the public contract");
-    check(result == 0 && workspace,
-          error.front() ? error.data() : "embedded workspace is created");
-    if (workspace) {
-        check(!workspace->isWindow(),
-              "embedded workspace is a child widget rather than a top-level window");
-        check(workspace->property("wavewidgets.contract").toString()
-                  == QString::fromLatin1(wave::kSimulationWorkspaceContract),
-              "embedded workspace publishes its stable contract");
-        check(!loaded.ok()
-                  || workspace->property("wavewidgets.projectId").toString()
-                         == QString::fromStdString(loaded.project->id),
-              "standalone and embedded paths consume the same project identity");
-        check(workspace->property("wavewidgets.capabilities")
-                  .toStringList()
-                  .contains(QStringLiteral("internal-signal-hierarchy/v1")),
-              "embedded workspace advertises hierarchy browsing capability");
-        check(workspace->property("wavewidgets.capabilities")
-                  .toStringList()
-                  .contains(QStringLiteral("multi-clock-async-events/v1")),
-              "embedded workspace advertises multi-clock asynchronous timing");
-        check(workspace->property("wavewidgets.capabilities")
-                  .toStringList()
-                  .contains(QStringLiteral("expected-actual-compare/v1")),
-              "embedded workspace advertises expected/actual comparison");
-        check(workspace->property("wavewidgets.capabilities")
-                  .toStringList()
-                  .contains(QStringLiteral("lightweight-trace-checks/v1")),
-              "embedded workspace advertises lightweight trace checks");
-        check(workspace->property("wavewidgets.capabilities")
-                  .toStringList()
-                  .contains(QStringLiteral("result-source-navigation/v1")),
-              "embedded workspace advertises result/source navigation");
-        check(workspace->property("wavewidgets.capabilities")
-                  .toStringList()
-                  .contains(QStringLiteral(
-                      "explicit-unresolved-module-stubs/v1")),
-              "embedded workspace advertises explicit unresolved-module stubs");
-        check(workspace->property("wavewidgets.capabilities")
-                  .toStringList()
-                  .contains(QStringLiteral(
-                      "multi-scenario-batch-run/v1")),
-              "embedded workspace advertises multi-scenario batch runs");
-#if defined(WAVE_WELLEN_READER)
-        check(QFileInfo(QStringLiteral(WAVE_WELLEN_READER)).isFile()
-                  && workspace->property("wavewidgets.capabilities")
-                         .toStringList()
-                         .contains(QStringLiteral("on-demand-fst-trace/v1")),
-              "embedded workspace advertises an installed on-demand FST reader");
-#else
-        check(!workspace->property("wavewidgets.capabilities")
-                   .toStringList()
-                   .contains(QStringLiteral("on-demand-fst-trace/v1")),
-              "embedded workspace does not advertise an unavailable FST reader");
-#endif
-        check(workspace->findChild<wave::WaveCanvas*>(
-                  QStringLiteral("StimulusCanvas")),
-              "embedded workspace exposes the shared stimulus canvas");
-        check(workspace->findChild<wave::TraceCanvas*>(
-                  QStringLiteral("ActualTraceCanvas")),
-              "embedded workspace exposes the shared trace canvas");
-        check(workspace->findChild<wave::TraceSignalBrowser*>(
-                  QStringLiteral("TraceSignalBrowser")),
-              "embedded workspace exposes the internal signal hierarchy browser");
-        check(workspace->findChild<QAction*>(
-                  QStringLiteral("RunSimulationCompareAction"))
-                  && workspace->findChild<QTableWidget*>(
-                      QStringLiteral("CompareResultTable"))
-                  && workspace->findChild<QAction*>(
-                      QStringLiteral("RunSimulationChecksAction"))
-                  && workspace->findChild<QTableWidget*>(
-                      QStringLiteral("SimulationCheckResultTable"))
-                  && workspace->findChild<QAction*>(
-                      QStringLiteral("RunAllSimulationScenariosAction"))
-                  && workspace->findChild<QTableWidget*>(
-                      QStringLiteral("SimulationBatchResultTable"))
-                  && workspace->findChild<QAction*>(
-                      QStringLiteral("SimulationSourceNavigationAction"))
-                  && workspace->findChild<QToolButton*>(
-                      QStringLiteral("SimulationDriverNavigationButton"))
-                  && workspace->findChild<QWidget*>(
-                      QStringLiteral("SimulationComparisonPanel")),
-              "embedded workspace exposes comparison controls and results");
-        auto* resultToolbar = workspace->findChild<QToolBar*>(
-            QStringLiteral("SimulationResultToolbar"));
-        auto* moreButton = workspace->findChild<QToolButton*>(
-            QStringLiteral("SimulationMoreButton"));
-        auto* resultSplitter = workspace->findChild<QSplitter*>(
-            QStringLiteral("SimulationResultSplitter"));
-        auto* actualSplitter = workspace->findChild<QSplitter*>(
-            QStringLiteral("SimulationActualSplitter"));
-        check(resultToolbar && moreButton && moreButton->menu()
-                  && moreButton->menu()->objectName()
-                         == QStringLiteral("SimulationMoreMenu"),
-              "simulation result toolbar exposes a grouped overflow menu");
-        if (resultToolbar && moreButton && moreButton->menu()) {
-            const auto toolbarActions = resultToolbar->actions();
-            const auto onToolbar = [&toolbarActions](QAction* action) {
-                return action && toolbarActions.contains(action);
-            };
-            check(onToolbar(workspace->findChild<QAction*>(
-                      QStringLiteral("RunSimulationAction")))
-                      && onToolbar(workspace->findChild<QAction*>(
-                          QStringLiteral("RunAllSimulationScenariosAction")))
-                      && onToolbar(workspace->findChild<QAction*>(
-                          QStringLiteral("StopSimulationAction")))
-                      && onToolbar(workspace->findChild<QAction*>(
-                          QStringLiteral("RunSimulationCompareAction")))
-                      && onToolbar(workspace->findChild<QAction*>(
-                          QStringLiteral("RunSimulationChecksAction"))),
-                  "primary simulation actions remain directly visible");
-            const auto overflowActions = moreButton->menu()->actions();
-            check(!workspace->findChild<QAction*>(QStringLiteral("RerunSimulationAction"))
-                      && !overflowActions.contains(workspace->findChild<QAction*>(
-                          QStringLiteral("RunSimulationAction"))),
-                  "run and rerun share one primary action");
-            auto* createScenario = workspace->findChild<QAction*>(
-                QStringLiteral("CreateSimulationScenarioAction"));
-            auto* source = workspace->findChild<QAction*>(
-                QStringLiteral("SimulationSourceNavigationAction"));
-            check(!onToolbar(createScenario) && overflowActions.contains(createScenario)
-                      && !onToolbar(source) && overflowActions.contains(source),
-                  "secondary simulation actions are confined to overflow");
-        }
-        check(resultSplitter && actualSplitter
-                  && !resultSplitter->childrenCollapsible()
-                  && !actualSplitter->childrenCollapsible()
-                  && resultSplitter->count() == 3
-                  && actualSplitter->count() == 2,
-              "simulation pages retain adjustable non-collapsing splitters");
-        check(workspace->metaObject()->indexOfMethod(
-                  "canRevealSourceObject(QString,QString,int,int,QString,QString)") >= 0
-                  && workspace->metaObject()->indexOfMethod(
-                      "revealSourceObject(QString,QString,int,int,QString,QString)") >= 0
-                  && workspace->metaObject()->indexOfSignal(
-                      "sourceNavigationRequested(QString,int,int,QString,QString)") >= 0,
-              "embedded workspace exposes the bidirectional source navigation API");
-        auto* stimulusCanvas = workspace->findChild<wave::WaveCanvas*>(
-            QStringLiteral("StimulusCanvas"));
-        auto* asyncTiming = workspace->findChild<QAction*>(
-            QStringLiteral("AsyncTimingAction"));
-        auto* clockDomains = workspace->findChild<QToolButton*>(
-            QStringLiteral("SimulationClockDomainsButton"));
-        auto* stubDependencies = workspace->findChild<QToolButton*>(
-            QStringLiteral("SimulationStubDependenciesButton"));
-        check(asyncTiming && stimulusCanvas,
-              "embedded workspace exposes asynchronous event timing");
-        if (asyncTiming && stimulusCanvas) {
-            asyncTiming->setChecked(true);
-            check(stimulusCanvas->asynchronousEditing(),
-                  "asynchronous timing action enables one-tick editing");
-        }
-        check(clockDomains && clockDomains->menu()
-                  && !clockDomains->menu()->actions().isEmpty(),
-              "embedded workspace exposes independent clock-domain editing");
-        check(stubDependencies && stubDependencies->menu()
-                  && stubDependencies->text() == QStringLiteral("Stubs (0/0)")
-                  && !stubDependencies->isEnabled(),
-              "embedded workspace exposes an inert stub selector when all modules resolve");
-        workspace->close();
-        delete workspace;
+    check(wavewidgets_abi_version() == wave::kWaveWidgetsAbiVersion, "wave drawing ABI is available");
+    QWidget* projectEditor = nullptr;
+    check(wavewidgets_create_project_editor_v1("", &owner, &projectEditor, error.data(), error.size()) != 0
+              && !projectEditor, "Missing drawing project is rejected");
+    check(wavewidgets_create_project_editor_v1(WAVE_SOURCE_DIR "/examples/handshake/project.wave.json", &owner,
+              &projectEditor, error.data(), error.size()) == 0 && projectEditor, "Saved drawing project opens");
+    if (projectEditor) {
+        check(projectEditor->parentWidget() == &owner && !projectEditor->isWindow()
+                  && projectEditor->property("wavewidgets.contract").toString() == wave::kProjectEditorContract
+                  && projectEditor->property("wavewidgets.scenarioCount").toInt() > 0, "Hosted project editor contract");
+        delete projectEditor;
     }
-
     QWidget* waveformWidget = nullptr;
     error.fill('\0');
     const int waveformCreateResult = wavewidgets_create_waveform_view_v1(
@@ -450,6 +218,16 @@ int main(int argc, char** argv)
                       QStringLiteral("8 MiB")),
               "oversized preview payloads are rejected before parsing");
 
+        auto savedPreview = replacement;
+        savedPreview.replace("\"generation\":8", "\"generation\":9");
+        savedPreview.replace("\"mode\":\"symbolic\"", "\"mode\":\"simulated\"");
+        check(wavewidgets_set_waveform_preview_v1(waveformView, savedPreview.constData(),
+                  static_cast<std::size_t>(savedPreview.size()), error.data(), error.size()) == 0
+                  && waveformView->previewGeneration() == 9
+                  && waveformView->previewMode() == QStringLiteral("simulated")
+                  && waveformView->accessibleDescription().contains(QStringLiteral("Waveform Preview")),
+              "Historical host payload renders as a static waveform preview");
+
         waveformView->resize(960, 720);
         waveformView->show();
         application.processEvents();
@@ -596,54 +374,6 @@ int main(int argc, char** argv)
               error.data(), error.size()) == 3,
           "preview setter rejects widgets outside the waveform-view/v1 contract");
     delete waveformWidget;
-
-    wave::TraceIndex trace;
-    trace.traceSignals = {
-        {"top.u_core.state", "!", "top.u_core", {"top", "u_core"},
-         "state", "top.u_core.state", 2, {}},
-        {"top.u_io.ready", "\"", "top.u_io", {"top", "u_io"},
-         "ready", "top.u_io.ready", 1, {}},
-    };
-    wave::TraceSignalBrowser browser;
-    browser.setTrace(&trace, {"top.u_core.state"});
-    auto* tree = browser.findChild<QTreeWidget*>(
-        QStringLiteral("TraceHierarchyTree"));
-    auto* search = browser.findChild<QLineEdit*>(
-        QStringLiteral("TraceHierarchySearch"));
-    check(tree && search, "hierarchy browser exposes its tree and search field");
-    check(tree && tree->topLevelItemCount() == 1
-              && tree->topLevelItem(0)->text(0) == QStringLiteral("top")
-              && tree->topLevelItem(0)->childCount() == 2,
-          "hierarchy browser groups trace signals by exact scope");
-
-    QTreeWidgetItem* stateItem = nullptr;
-    QTreeWidgetItem* readyItem = nullptr;
-    if (tree) {
-        for (QTreeWidgetItemIterator iterator(tree); *iterator; ++iterator) {
-            if ((*iterator)->text(0) == QStringLiteral("state")) {
-                stateItem = *iterator;
-            } else if ((*iterator)->text(0) == QStringLiteral("ready")) {
-                readyItem = *iterator;
-            }
-        }
-    }
-    check(stateItem && stateItem->checkState(0) == Qt::Checked
-              && readyItem && readyItem->checkState(0) == Qt::Unchecked,
-          "hierarchy browser preserves the initial visible signal set");
-    QStringList emittedIds;
-    QObject::connect(
-        &browser,
-        &wave::TraceSignalBrowser::visibleSignalIdsChanged,
-        [&emittedIds](const QStringList& ids) { emittedIds = ids; });
-    if (readyItem) readyItem->setCheckState(0, Qt::Checked);
-    check(emittedIds.contains(QStringLiteral("top.u_core.state"))
-              && emittedIds.contains(QStringLiteral("top.u_io.ready"))
-              && browser.visibleSignalIds().size() == 2,
-          "checking an internal signal updates the visible trace selection");
-    if (search) search->setText(QStringLiteral("ready"));
-    check(stateItem && stateItem->isHidden()
-              && readyItem && !readyItem->isHidden(),
-          "hierarchy search filters leaves while retaining matching ancestors");
 
     std::cout << "wavewidgets ABI failures: " << failures << '\n';
     return failures == 0 ? 0 : 1;

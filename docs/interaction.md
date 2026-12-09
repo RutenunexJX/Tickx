@@ -73,7 +73,7 @@ Current interaction guide. The following is usage documentation, not an iteratio
 - 没有显式波形范围时，选中非 Group 信号后，可通过 Edit 菜单的 `Duplicate selected signal`、`Ctrl+D` 或信号标题右键
   `Duplicate signal` 在原信号正下方立即创建完整副本。名称自动使用 `<原名>_copy` 并保证唯一，颜色重新
   随机分配；显示参数、分组和波形保持一致，但 lane/segment stable ID 独立。Clock 同时复制为独立时钟域，
-  后续修改周期不会影响原时钟；普通信号保留原时钟关联。Event、Relation 与 trace mapping 不随波形复制。
+  后续修改周期不会影响原时钟。普通信号保留原时钟关联。Event 与 Relation 归属于原波形。
   整个动作只产生一个 Undo，副本立即选中并可按 `F2` 改名。显式范围存在时，同一 Edit 动作和 `Ctrl+D`
   自动改为复制范围；从信号标题右键直接请求整信号复制时仍保留范围并提示先按 Esc。文本框焦点不会触发复制。
 - 打开含隐藏信号或 Group 的工程时，画布末尾和 Edit 菜单显示 `Show N hidden items`。
@@ -318,8 +318,7 @@ Current interaction guide. The following is usage documentation, not an iteratio
 - Bit Event 菱形无需切换模式即可直接拖动。预览期间模型不变，虚线只覆盖原/新边沿中较早位置
   到后继 Segment 结束的局部范围；释放后以一个命令同步更新 Segment 与 Event。
 - Bus 快捷预设直接作用于当前目标，不再要求从浮层拖放。`Reserved` 写入显式全零波形并保留独立
-  预设语义，画布和操作结果显示 `RESERVED`，不会与普通 `0` 混淆；`Don't care` 使用灰色纹理显示，并在
-  Expected/Actual 比较中忽略对应目标区间；普通 `X` 仍是有意义的未知值，不会被自动当作通配。
+  预设语义，画布和操作结果显示 `RESERVED`，不会与普通 `0` 混淆。`Don't care` 使用灰色纹理，`X` 表示未知值。
   自定义值按 Enter 提交并进入每条信号独立的最近值列表；预设值不挤占最近自定义值。整段改值或
   应用预设只替换 Bus 预设语义，保留 Segment 的其他扩展元数据。
 - 波形修改默认使用最小拍单位：具有有效关联时钟的 Bit 拍、Segment 移动/缩放、范围边界和
@@ -372,8 +371,7 @@ Current interaction guide. The following is usage documentation, not an iteratio
   保存期间仍在途的过期写入完成后也会再次清除；在未保存提示中选择 Discard 同样等待并清除在途快照，下一次打开不会恢复已明确放弃的修改。
   打开或正式保存后会记录工程文件 SHA-256。再次覆盖同一路径前若磁盘文件已被其他应用修改，就地提供
   `Reload`、`Save As…`、`Overwrite` 和 `Cancel`；只有用户明确选择 Overwrite 才覆盖外部变更。
-- File > Export 同时导出 SVG 和 PNG，跟随当前波形及背景样式。VCD/FST/CSV 导入、Expected/Actual 对比、报告和
-  跨应用桥接由 `wave-compare`、`wave-bridge` 等 CLI 提供，不占用桌面工作区。
+- File > Export 同时导出 SVG 和 PNG，跟随当前波形及背景样式。
 - `waveworkbench://open` 按 Project/Scenario/Lane 稳定 ID 和整数 tick 打开或定位。
 所有时间均以整数 tick 持久化。画布中的浮点数只用于时间到像素的视图变换，不作为工程
 时间事实。
@@ -385,9 +383,8 @@ Current interaction guide. The following is usage documentation, not an iteratio
 使用反引号，例如 `` `payload data` == 0x35 ``。单 bit lane 可直接作为布尔值，
 `true`/`false` 可作为布尔常量或比较值。
 
-Validation 在预期 source Event 的 tick 采样 Scenario；relation-only Compare 在匹配到的
-实际 source transition tick 采样 Actual trace。bit/bus/enum/clock 使用精确四态比较，
-不会继承 Compare 的 X wildcard 或 bus mask。false 表示关系在该次 source 上不适用；
-语法错误、歧义名称、缺失 lane、无采样值、非法字面量、缺失映射或宽度冲突均产生可定位
+绘图校验在 source Event 的 tick 采样当前 Scenario。bit、bus、enum 和 clock 使用精确四态比较。
+条件为 false 时，该关系对当前 source 不适用。
+语法错误、歧义名称、缺失 lane、无采样值、非法字面量或宽度冲突均产生可定位
 错误。解析器会检查所有操作数，不用短路规则隐藏无效引用。完整字段语义见
 [docs/project-format.md](project-format.md)。

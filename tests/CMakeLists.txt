@@ -1,11 +1,3 @@
-function(wave_add_toolchain_fixture target mode)
-    add_executable(${target} process_fixture_main.cpp)
-    target_link_libraries(${target} PRIVATE Qt6::Core)
-    target_compile_definitions(${target}
-        PRIVATE WAVE_TOOLCHAIN_FIXTURE_MODE=${mode})
-    wave_enable_warnings(${target})
-endfunction()
-
 find_package(Qt6 6.10.2 EXACT REQUIRED COMPONENTS Test)
 add_executable(wave-ui-capabilities-test ui_capabilities_test.cpp)
 target_link_libraries(wave-ui-capabilities-test PRIVATE wavewidgets waveproject Qt6::Test Ela::WidgetTools)
@@ -24,7 +16,7 @@ foreach(_wave_capability_scale IN ITEMS 1 2)
         add_test(NAME wave-ui-capabilities-native-${_wave_capability_scale}
             COMMAND "${CMAKE_COMMAND}"
                 "-DTEST_EXE=$<TARGET_FILE:wave-ui-capabilities-test>"
-                "-DTEST_FUNCTIONS=interruptibleCombo;comboPopupRowsFit;focusAnimationsAreOwned;focusedViewDestruction;browsingScrollAndExactTimeline;replacedOverlayScrollBarOrigin;tabsKeepQtPageOwnership;menuKeepsActionsAndLiveEditors;simulationDrawersPreserveData"
+                "-DTEST_FUNCTIONS=interruptibleCombo;comboPopupRowsFit;focusAnimationsAreOwned;focusedViewDestruction;browsingScrollAndExactTimeline;replacedOverlayScrollBarOrigin;tabsKeepQtPageOwnership;menuKeepsActionsAndLiveEditors"
                 "-DLOG_FILE=${CMAKE_BINARY_DIR}/ui-capabilities-native-${_wave_capability_scale}.txt"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/run_ela_ui_test.cmake")
         set_tests_properties(wave-ui-capabilities-native-${_wave_capability_scale} PROPERTIES
@@ -153,146 +145,17 @@ if(SuiteApp_FOUND)
             "PATH=path_list_prepend:${CMAKE_BINARY_DIR};PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 endif()
 
-wave_add_toolchain_fixture(wave-toolchain-fixture-ready 1)
-wave_add_toolchain_fixture(wave-toolchain-fixture-old 2)
-wave_add_toolchain_fixture(wave-toolchain-fixture-failure 3)
-wave_add_toolchain_fixture(wave-toolchain-fixture-hang 4)
-wave_add_toolchain_fixture(wave-verilator-fixture 5)
-wave_add_toolchain_fixture(wave-simulator-fixture 6)
-
-if(WIN32)
-    add_executable(wave-process-tree-test process_tree_test.cpp)
-    target_link_libraries(wave-process-tree-test PRIVATE wavesim Qt6::Core)
-    wave_enable_warnings(wave-process-tree-test)
-    add_test(NAME wave-process-tree-test COMMAND wave-process-tree-test)
-    set_tests_properties(wave-process-tree-test PROPERTIES TIMEOUT 20
-        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;PATH=path_list_prepend:${CMAKE_BINARY_DIR}")
-endif()
-
 add_executable(wave-tests
     test_main.cpp
 )
 target_link_libraries(wave-tests
-    PRIVATE wavetime wavecore waveedit waveproject wavevalidate wavegenerate waveimport wavefst wavecompare waveintegration wavesim waveautomation
+    PRIVATE wavetime wavecore waveedit waveproject wavevalidate wavegenerate waveintegration waveautomation
             Qt6::Core Qt6::Gui Qt6::Svg
 )
-add_dependencies(wave-tests
-    wave-toolchain-fixture-ready
-    wave-toolchain-fixture-old
-    wave-toolchain-fixture-failure
-    wave-toolchain-fixture-hang
-    wave-verilator-fixture
-    wave-simulator-fixture)
 wave_enable_warnings(wave-tests)
 target_compile_definitions(wave-tests
     PRIVATE WAVE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
 )
-if(WAVEWORKBENCH_ENABLE_WELLEN)
-    add_dependencies(wave-tests wave-wellen-reader)
-    target_compile_definitions(wave-tests
-        PRIVATE WAVE_WELLEN_READER="${WAVE_WELLEN_READER_OUTPUT}")
-endif()
-
-add_executable(wave-fixed-fixture-ui-smoke
-    fixed_fixture_ui_smoke.cpp
-)
-target_link_libraries(wave-fixed-fixture-ui-smoke
-    PRIVATE wavewidgets wavesim waveintegration wavetrace wavecore
-            Qt6::Core Qt6::Gui Qt6::Widgets)
-target_compile_definitions(wave-fixed-fixture-ui-smoke
-    PRIVATE WAVE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-add_dependencies(wave-fixed-fixture-ui-smoke
-    wave-toolchain-fixture-ready
-    wave-verilator-fixture
-    wave-simulator-fixture)
-wave_enable_warnings(wave-fixed-fixture-ui-smoke)
-
-add_executable(wave-expected-actual-ui-smoke
-    expected_actual_ui_smoke.cpp
-)
-target_link_libraries(wave-expected-actual-ui-smoke
-    PRIVATE wavewidgets wavesim waveintegration waveproject wavetrace wavecore
-            Qt6::Core Qt6::Gui Qt6::Widgets)
-target_compile_definitions(wave-expected-actual-ui-smoke
-    PRIVATE WAVE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-add_dependencies(wave-expected-actual-ui-smoke
-    wave-toolchain-fixture-ready
-    wave-verilator-fixture
-    wave-simulator-fixture)
-wave_enable_warnings(wave-expected-actual-ui-smoke)
-
-add_executable(wave-structured-input-ui-smoke
-    structured_input_ui_smoke.cpp
-)
-target_link_libraries(wave-structured-input-ui-smoke
-    PRIVATE wavewidgets waveintegration waveedit wavecore
-            Qt6::Core Qt6::Gui Qt6::Widgets)
-target_compile_definitions(wave-structured-input-ui-smoke
-    PRIVATE WAVE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-wave_enable_warnings(wave-structured-input-ui-smoke)
-
-add_executable(wave-stub-selection-ui-smoke
-    stub_selection_ui_smoke.cpp
-)
-target_link_libraries(wave-stub-selection-ui-smoke
-    PRIVATE wavewidgets wavesim waveintegration waveproject wavecore
-            Qt6::Core Qt6::Gui Qt6::Widgets)
-target_compile_definitions(wave-stub-selection-ui-smoke
-    PRIVATE WAVE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-wave_enable_warnings(wave-stub-selection-ui-smoke)
-
-add_executable(wave-multi-scenario-batch-ui-smoke
-    multi_scenario_batch_ui_smoke.cpp
-)
-target_link_libraries(wave-multi-scenario-batch-ui-smoke
-    PRIVATE wavewidgets wavesim waveintegration waveproject wavecore
-            Qt6::Core Qt6::Gui Qt6::Widgets)
-target_compile_definitions(wave-multi-scenario-batch-ui-smoke
-    PRIVATE WAVE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-add_dependencies(wave-multi-scenario-batch-ui-smoke
-    wave-toolchain-fixture-ready
-    wave-verilator-fixture
-    wave-simulator-fixture)
-wave_enable_warnings(wave-multi-scenario-batch-ui-smoke)
-
-add_executable(wave-source-navigation-ui-smoke
-    source_navigation_ui_smoke.cpp
-)
-target_link_libraries(wave-source-navigation-ui-smoke
-    PRIVATE wavewidgets wavesim waveintegration waveproject wavecore
-            Qt6::Core Qt6::Gui Qt6::Widgets)
-target_compile_definitions(wave-source-navigation-ui-smoke
-    PRIVATE WAVE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-add_dependencies(wave-source-navigation-ui-smoke
-    wave-toolchain-fixture-ready
-    wave-verilator-fixture
-    wave-simulator-fixture)
-wave_enable_warnings(wave-source-navigation-ui-smoke)
-
-if(WAVEWORKBENCH_ENABLE_WELLEN)
-    add_executable(wave-fst-on-demand-ui-smoke
-        fst_on_demand_ui_smoke.cpp
-    )
-    target_link_libraries(wave-fst-on-demand-ui-smoke
-        PRIVATE wavewidgets wavefst wavecore waveintegration
-                Qt6::Core Qt6::Gui Qt6::Widgets)
-    target_compile_definitions(wave-fst-on-demand-ui-smoke
-        PRIVATE
-            WAVE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-            WAVE_WELLEN_READER="${WAVE_WELLEN_READER_OUTPUT}")
-    add_dependencies(wave-fst-on-demand-ui-smoke wave-wellen-reader)
-    wave_enable_warnings(wave-fst-on-demand-ui-smoke)
-    add_test(
-        NAME wave-fst-on-demand-ui-smoke
-        COMMAND wave-fst-on-demand-ui-smoke
-                "${CMAKE_BINARY_DIR}/fst-on-demand-ui-smoke.png"
-    )
-    foreach(operation IN ITEMS compare checks)
-        add_test(NAME wave-fst-reimport-${operation}
-            COMMAND wave-fst-on-demand-ui-smoke "${CMAKE_BINARY_DIR}/fst-reimport-${operation}.png" ${operation})
-    endforeach()
-endif()
-
 add_executable(wave-timeline-viewport-test timeline_viewport_test.cpp)
 target_link_libraries(wave-timeline-viewport-test PRIVATE wavetime)
 wave_enable_warnings(wave-timeline-viewport-test)
@@ -302,10 +165,6 @@ target_link_libraries(wavewidgets-abi-test
     PRIVATE wavewidgets waveproject Qt6::Core Qt6::Gui Qt6::Widgets)
 target_compile_definitions(wavewidgets-abi-test
     PRIVATE WAVE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-if(WAVEWORKBENCH_ENABLE_WELLEN)
-    target_compile_definitions(wavewidgets-abi-test
-        PRIVATE WAVE_WELLEN_READER="${WAVE_WELLEN_READER_OUTPUT}")
-endif()
 wave_enable_warnings(wavewidgets-abi-test)
 
 add_executable(waveform-view-ui-smoke waveform_view_ui_smoke.cpp)
@@ -347,31 +206,6 @@ target_link_libraries(wave-relation-edit-ui-smoke
 wave_enable_warnings(wave-relation-edit-ui-smoke)
 
 add_test(NAME wave-core-tests COMMAND wave-tests)
-add_test(
-    NAME wave-expected-actual-ui-smoke
-    COMMAND wave-expected-actual-ui-smoke
-            "${CMAKE_BINARY_DIR}/expected-actual-ui-smoke.png"
-)
-add_test(
-    NAME wave-structured-input-ui-smoke
-    COMMAND wave-structured-input-ui-smoke
-            "${CMAKE_BINARY_DIR}/structured-input-ui-smoke.png"
-)
-add_test(
-    NAME wave-stub-selection-ui-smoke
-    COMMAND wave-stub-selection-ui-smoke
-            "${CMAKE_BINARY_DIR}/stub-selection-ui-smoke.png"
-)
-add_test(
-    NAME wave-multi-scenario-batch-ui-smoke
-    COMMAND wave-multi-scenario-batch-ui-smoke
-            "${CMAKE_BINARY_DIR}/multi-scenario-batch-ui-smoke.png"
-)
-add_test(
-    NAME wave-source-navigation-ui-smoke
-    COMMAND wave-source-navigation-ui-smoke
-            "${CMAKE_BINARY_DIR}/source-navigation-ui-smoke.png"
-)
 add_test(NAME wave-timeline-viewport-test COMMAND wave-timeline-viewport-test)
 add_test(NAME wavewidgets-abi-test COMMAND wavewidgets-abi-test)
 add_test(NAME wave-external-reload-ui-smoke
@@ -405,13 +239,6 @@ set_tests_properties(tickx-branding-contract PROPERTIES
 add_test(
     NAME wave-example-smoke
     COMMAND Tickx --smoke-test "${CMAKE_SOURCE_DIR}/examples/handshake/project.wave.json"
-)
-add_test(
-    NAME wave-simulation-result-window-smoke
-    COMMAND Tickx
-            --load-first-trace
-            "--screenshot=${CMAKE_BINARY_DIR}/simulation-result-window-smoke.png"
-            "${CMAKE_SOURCE_DIR}/examples/handshake/project.wave.json"
 )
 add_test(
     NAME wave-autosave-smoke
@@ -553,12 +380,6 @@ add_test(
             --images-only
 )
 add_test(
-    NAME wave-compare-smoke
-    COMMAND wave-compare
-            "${CMAKE_SOURCE_DIR}/examples/handshake/project.wave.json"
-            "${CMAKE_BINARY_DIR}/cli-compare"
-)
-add_test(
     NAME wave-bridge-describe-smoke
     COMMAND wave-bridge describe
             "${CMAKE_SOURCE_DIR}/examples/handshake/project.wave.json"
@@ -571,50 +392,6 @@ add_test(
             "${CMAKE_SOURCE_DIR}/examples/handshake/integration/zeroslack_signals.json"
             "${CMAKE_BINARY_DIR}/bridge-signals.wave.json"
 )
-add_test(
-    NAME wave-bridge-module-manifest-smoke
-    COMMAND wave-bridge import-module
-            "${CMAKE_SOURCE_DIR}/examples/handshake/integration/zeroslack_module_manifest_v1.json"
-            "${CMAKE_BINARY_DIR}/bridge-module.wave.json"
-)
-add_test(
-    NAME wave-bridge-module-manifest-load-smoke
-    COMMAND wave-cli inspect
-            "${CMAKE_BINARY_DIR}/bridge-module.wave.json"
-)
-set_tests_properties(wave-bridge-module-manifest-load-smoke PROPERTIES
-    DEPENDS wave-bridge-module-manifest-smoke TIMEOUT 60)
-add_test(
-    NAME wave-bridge-stimulus-export-smoke
-    COMMAND wave-bridge export-stimulus
-            "${CMAKE_BINARY_DIR}/bridge-module.wave.json"
-            "${CMAKE_BINARY_DIR}/bridge-stimulus.json"
-)
-set_tests_properties(wave-bridge-stimulus-export-smoke PROPERTIES
-    DEPENDS wave-bridge-module-manifest-smoke TIMEOUT 60)
-add_test(
-    NAME wave-bridge-stimulus-import-smoke
-    COMMAND wave-bridge import-stimulus
-            "${CMAKE_SOURCE_DIR}/examples/handshake/integration/zeroslack_module_manifest_v1.json"
-            "${CMAKE_BINARY_DIR}/bridge-stimulus.json"
-            "${CMAKE_BINARY_DIR}/bridge-stimulus-restored.wave.json"
-)
-set_tests_properties(wave-bridge-stimulus-import-smoke PROPERTIES
-    DEPENDS wave-bridge-stimulus-export-smoke TIMEOUT 60)
-add_test(
-    NAME wave-bridge-stimulus-load-smoke
-    COMMAND wave-cli inspect
-            "${CMAKE_BINARY_DIR}/bridge-stimulus-restored.wave.json"
-)
-set_tests_properties(wave-bridge-stimulus-load-smoke PROPERTIES
-    DEPENDS wave-bridge-stimulus-import-smoke TIMEOUT 60)
-add_test(
-    NAME wave-bridge-stimulus-validate-smoke
-    COMMAND wave-cli validate
-            "${CMAKE_BINARY_DIR}/bridge-stimulus-restored.wave.json"
-)
-set_tests_properties(wave-bridge-stimulus-validate-smoke PROPERTIES
-    DEPENDS wave-bridge-stimulus-import-smoke TIMEOUT 60)
 add_test(
     NAME wave-bridge-frame-smoke
     COMMAND wave-bridge link-frame
@@ -948,37 +725,10 @@ add_test(
             -P "${CMAKE_SOURCE_DIR}/tests/cli_relation_clock_repair_contract_smoke.cmake"
 )
 add_test(
-    NAME wave-cli-trace-mapping-repair-contract-smoke
-    COMMAND "${CMAKE_COMMAND}"
-            "-DWAVE_CLI=$<TARGET_FILE:wave-cli>"
-            "-DPROJECT=${CMAKE_SOURCE_DIR}/examples/handshake/project.wave.json"
-            "-DOUTPUT=${CMAKE_BINARY_DIR}/cli-trace-mapping-repair-contract"
-            -P "${CMAKE_SOURCE_DIR}/tests/cli_trace_mapping_repair_contract_smoke.cmake"
-)
-add_test(
-    NAME wave-cli-trace-identity-compare-contract-smoke
-    COMMAND "${CMAKE_COMMAND}"
-            "-DWAVE_CLI=$<TARGET_FILE:wave-cli>"
-            "-DWAVE_COMPARE=$<TARGET_FILE:wave-compare>"
-            "-DPROJECT=${CMAKE_SOURCE_DIR}/examples/handshake/project.wave.json"
-            "-DOUTPUT=${CMAKE_BINARY_DIR}/cli-trace-identity-compare-contract"
-            -P "${CMAKE_SOURCE_DIR}/tests/cli_trace_identity_compare_contract_smoke.cmake"
-)
-add_test(
-    NAME wave-cli-trace-reference-repair-contract-smoke
-    COMMAND "${CMAKE_COMMAND}"
-            "-DWAVE_CLI=$<TARGET_FILE:wave-cli>"
-            "-DWAVE_COMPARE=$<TARGET_FILE:wave-compare>"
-            "-DPROJECT=${CMAKE_SOURCE_DIR}/examples/handshake/project.wave.json"
-            "-DOUTPUT=${CMAKE_BINARY_DIR}/cli-trace-reference-repair-contract"
-            -P "${CMAKE_SOURCE_DIR}/tests/cli_trace_reference_repair_contract_smoke.cmake"
-)
-add_test(
     NAME wave-cli-scenario-selection-contract-smoke
     COMMAND "${CMAKE_COMMAND}"
             "-DWAVE_CLI=$<TARGET_FILE:wave-cli>"
             "-DWAVE_GENERATE=$<TARGET_FILE:wave-generate>"
-            "-DWAVE_COMPARE=$<TARGET_FILE:wave-compare>"
             "-DWAVE_BRIDGE=$<TARGET_FILE:wave-bridge>"
             "-DPROJECT=${CMAKE_SOURCE_DIR}/examples/handshake/project.wave.json"
             "-DSIGNALS=${CMAKE_SOURCE_DIR}/examples/handshake/integration/zeroslack_signals.json"
@@ -995,71 +745,6 @@ add_test(
             "-DOUTPUT=${CMAKE_BINARY_DIR}/cli-compatibility-dispatch"
             -P "${CMAKE_SOURCE_DIR}/tests/cli_compatibility_dispatch_smoke.cmake"
 )
-add_test(
-    NAME wave-toolchain-probe-contract-smoke
-    COMMAND "${CMAKE_COMMAND}"
-            "-DWAVE_SIM_RUNNER=$<TARGET_FILE:wave-sim-runner>"
-            "-DREADY_FIXTURE=$<TARGET_FILE:wave-toolchain-fixture-ready>"
-            "-DOLD_FIXTURE=$<TARGET_FILE:wave-toolchain-fixture-old>"
-            "-DFAILURE_FIXTURE=$<TARGET_FILE:wave-toolchain-fixture-failure>"
-            "-DHANG_FIXTURE=$<TARGET_FILE:wave-toolchain-fixture-hang>"
-            "-DOUTPUT=${CMAKE_BINARY_DIR}/toolchain-probe-contract"
-            -P "${CMAKE_SOURCE_DIR}/tests/toolchain_probe_cli_smoke.cmake"
-)
-set(_wave_fixed_fixture_root
-    "${CMAKE_SOURCE_DIR}/tests/fixtures/simulation/fixed-counter")
-add_test(
-    NAME wave-fixed-fixture-cli-smoke
-    COMMAND "${CMAKE_COMMAND}"
-            "-DWAVE_SIM_RUNNER=$<TARGET_FILE:wave-sim-runner>"
-            "-DVERILATOR_FIXTURE=$<TARGET_FILE:wave-verilator-fixture>"
-            "-DCXX_FIXTURE=$<TARGET_FILE:wave-toolchain-fixture-ready>"
-            "-DSIMULATOR_FIXTURE=$<TARGET_FILE:wave-simulator-fixture>"
-            "-DFIXTURE_ROOT=${_wave_fixed_fixture_root}"
-            "-DOUTPUT=${CMAKE_BINARY_DIR}/fixed-fixture-cli"
-            -P "${CMAKE_SOURCE_DIR}/tests/simulation_fixture_cli_smoke.cmake"
-)
-add_test(
-    NAME wave-simulation-controls-smoke
-    COMMAND Tickx
-            --load-first-trace
-            --simulation-controls-smoke
-            "${CMAKE_BINARY_DIR}/fixed-fixture-cli/result.wave.json"
-)
-add_test(
-    NAME wave-simulation-stop-smoke
-    COMMAND Tickx
-            --load-first-trace
-            --simulation-stop-smoke
-            "${CMAKE_BINARY_DIR}/fixed-fixture-cli/result.wave.json"
-)
-set_tests_properties(
-    wave-simulation-controls-smoke wave-simulation-stop-smoke
-    PROPERTIES
-        DEPENDS wave-fixed-fixture-cli-smoke
-        RESOURCE_LOCK wave_fixed_fixture_result_project
-        TIMEOUT 20
-)
-add_test(
-    NAME wave-fixed-fixture-ui-smoke
-    COMMAND wave-fixed-fixture-ui-smoke
-            "${CMAKE_BINARY_DIR}/fixed-fixture-ui.png"
-)
-find_program(WAVE_TEST_VERILATOR_EXECUTABLE NAMES verilator verilator_bin)
-if(WAVE_TEST_VERILATOR_EXECUTABLE)
-    add_test(
-        NAME wave-fixed-fixture-real-verilator
-        COMMAND "${CMAKE_COMMAND}"
-                "-DWAVE_SIM_RUNNER=$<TARGET_FILE:wave-sim-runner>"
-                "-DVERILATOR=${WAVE_TEST_VERILATOR_EXECUTABLE}"
-                "-DCXX=${CMAKE_CXX_COMPILER}"
-                "-DFIXTURE_ROOT=${_wave_fixed_fixture_root}"
-                "-DOUTPUT=${CMAKE_BINARY_DIR}/fixed-fixture-real"
-                -P "${CMAKE_SOURCE_DIR}/tests/simulation_fixture_real_smoke.cmake"
-    )
-else()
-    message(STATUS "Verilator not found; real fixed-fixture CTest is not registered")
-endif()
 add_test(
     NAME wave-portable-install-contract-smoke
     COMMAND "${CMAKE_COMMAND}"
@@ -1119,11 +804,9 @@ foreach(_waveform_scale_test _waveform_scale IN ZIP_LISTS
         TIMEOUT 20)
 endforeach()
 set_tests_properties(
-    wave-core-tests wave-timeline-viewport-test wavewidgets-abi-test wave-app-smoke wave-example-smoke wave-simulation-result-window-smoke wave-simulation-controls-smoke wave-simulation-stop-smoke wave-autosave-smoke wave-file-conflict-smoke wave-lane-removal-smoke wave-lane-reorder-smoke wave-lane-autoscroll-smoke wave-hidden-lane-smoke wave-group-header-smoke wave-group-creation-smoke wave-group-batch-smoke wave-group-membership-smoke wave-signal-header-smoke wave-canvas-add-lane-smoke wave-cursor-mode-smoke wave-wave-edit-smoke wave-wave-edit-autoscroll-smoke wave-new-project-smoke wave-user-journey-smoke wave-edit-menu-smoke wave-waveform-only-smoke wave-uri-smoke wave-uri-invalid-id-smoke wave-scenario-switch-smoke wave-generate-smoke wave-compare-smoke
+    wave-core-tests wave-timeline-viewport-test wavewidgets-abi-test wave-app-smoke wave-example-smoke wave-autosave-smoke wave-file-conflict-smoke wave-lane-removal-smoke wave-lane-reorder-smoke wave-lane-autoscroll-smoke wave-hidden-lane-smoke wave-group-header-smoke wave-group-creation-smoke wave-group-batch-smoke wave-group-membership-smoke wave-signal-header-smoke wave-canvas-add-lane-smoke wave-cursor-mode-smoke wave-wave-edit-smoke wave-wave-edit-autoscroll-smoke wave-new-project-smoke wave-user-journey-smoke wave-edit-menu-smoke wave-waveform-only-smoke wave-uri-smoke wave-uri-invalid-id-smoke wave-scenario-switch-smoke wave-generate-smoke
     wave-bridge-describe-smoke wave-bridge-signals-smoke wave-bridge-frame-smoke
-    wave-bridge-module-manifest-smoke wave-bridge-module-manifest-load-smoke wave-bridge-pinloom-smoke wave-cli-inspect-smoke wave-cli-validate-smoke
-    wave-bridge-stimulus-export-smoke wave-bridge-stimulus-import-smoke
-    wave-bridge-stimulus-load-smoke wave-bridge-stimulus-validate-smoke
+    wave-bridge-pinloom-smoke wave-cli-inspect-smoke wave-cli-validate-smoke
     wave-cli-summary-smoke wave-cli-sample-smoke wave-cli-window-smoke
     wave-cli-apply-dry-run-smoke wave-cli-apply-smoke wave-cli-contract-smoke
     wave-cli-advanced-contract-smoke wave-cli-window-range-contract-smoke
@@ -1152,23 +835,17 @@ set_tests_properties(
     wave-cli-lane-clock-repair-contract-smoke
     wave-cli-lane-group-repair-contract-smoke
     wave-cli-relation-clock-repair-contract-smoke
-    wave-cli-trace-mapping-repair-contract-smoke
-    wave-cli-trace-identity-compare-contract-smoke
-    wave-cli-trace-reference-repair-contract-smoke
     wave-cli-scenario-selection-contract-smoke
     wave-cli-compatibility-dispatch-smoke
-    wave-toolchain-probe-contract-smoke
     wave-portable-install-contract-smoke
     PROPERTIES
     ENVIRONMENT_MODIFICATION
         "PATH=path_list_prepend:${CMAKE_BINARY_DIR};PATH=path_list_prepend:${_wave_qt_bin_dir};PATH=path_list_prepend:${_wave_compiler_bin_dir}"
 )
 set_tests_properties(
-    wave-core-tests wave-timeline-viewport-test wavewidgets-abi-test wave-app-smoke wave-example-smoke wave-simulation-result-window-smoke wave-simulation-controls-smoke wave-simulation-stop-smoke wave-autosave-smoke wave-file-conflict-smoke wave-lane-removal-smoke wave-lane-reorder-smoke wave-lane-autoscroll-smoke wave-hidden-lane-smoke wave-group-header-smoke wave-group-creation-smoke wave-group-batch-smoke wave-group-membership-smoke wave-signal-header-smoke wave-canvas-add-lane-smoke wave-cursor-mode-smoke wave-wave-edit-smoke wave-wave-edit-autoscroll-smoke wave-new-project-smoke wave-user-journey-smoke wave-edit-menu-smoke wave-waveform-only-smoke wave-uri-smoke wave-uri-invalid-id-smoke wave-scenario-switch-smoke wave-generate-smoke wave-compare-smoke
+    wave-core-tests wave-timeline-viewport-test wavewidgets-abi-test wave-app-smoke wave-example-smoke wave-autosave-smoke wave-file-conflict-smoke wave-lane-removal-smoke wave-lane-reorder-smoke wave-lane-autoscroll-smoke wave-hidden-lane-smoke wave-group-header-smoke wave-group-creation-smoke wave-group-batch-smoke wave-group-membership-smoke wave-signal-header-smoke wave-canvas-add-lane-smoke wave-cursor-mode-smoke wave-wave-edit-smoke wave-wave-edit-autoscroll-smoke wave-new-project-smoke wave-user-journey-smoke wave-edit-menu-smoke wave-waveform-only-smoke wave-uri-smoke wave-uri-invalid-id-smoke wave-scenario-switch-smoke wave-generate-smoke
     wave-bridge-describe-smoke wave-bridge-signals-smoke wave-bridge-frame-smoke
-    wave-bridge-module-manifest-smoke wave-bridge-module-manifest-load-smoke wave-bridge-pinloom-smoke wave-cli-inspect-smoke wave-cli-validate-smoke
-    wave-bridge-stimulus-export-smoke wave-bridge-stimulus-import-smoke
-    wave-bridge-stimulus-load-smoke wave-bridge-stimulus-validate-smoke
+    wave-bridge-pinloom-smoke wave-cli-inspect-smoke wave-cli-validate-smoke
     wave-cli-summary-smoke wave-cli-sample-smoke wave-cli-window-smoke
     wave-cli-apply-dry-run-smoke wave-cli-apply-smoke wave-cli-contract-smoke
     wave-cli-advanced-contract-smoke wave-cli-window-range-contract-smoke
@@ -1197,12 +874,8 @@ set_tests_properties(
     wave-cli-lane-clock-repair-contract-smoke
     wave-cli-lane-group-repair-contract-smoke
     wave-cli-relation-clock-repair-contract-smoke
-    wave-cli-trace-mapping-repair-contract-smoke
-    wave-cli-trace-identity-compare-contract-smoke
-    wave-cli-trace-reference-repair-contract-smoke
     wave-cli-scenario-selection-contract-smoke
     wave-cli-compatibility-dispatch-smoke
-    wave-toolchain-probe-contract-smoke
     wave-portable-install-contract-smoke
     PROPERTIES
     ENVIRONMENT "${_wave_test_environment}"
@@ -1226,7 +899,7 @@ set_tests_properties(wave-relation-edit-ui-smoke PROPERTIES
     TIMEOUT 30
 )
 foreach(_wave_gui_test IN ITEMS
-    wave-app-smoke wave-example-smoke wave-simulation-result-window-smoke wave-simulation-controls-smoke wave-simulation-stop-smoke wave-autosave-smoke wave-file-conflict-smoke
+    wave-app-smoke wave-example-smoke wave-autosave-smoke wave-file-conflict-smoke
     wave-lane-removal-smoke wave-lane-reorder-smoke wave-lane-autoscroll-smoke wave-hidden-lane-smoke wave-group-header-smoke wave-group-creation-smoke wave-group-batch-smoke wave-group-membership-smoke wave-signal-header-smoke wave-canvas-add-lane-smoke
     wave-cursor-mode-smoke wave-wave-edit-smoke wave-wave-edit-autoscroll-smoke wave-new-project-smoke
     wave-user-journey-smoke wave-edit-menu-smoke wave-waveform-only-smoke wave-uri-smoke wave-uri-invalid-id-smoke
@@ -1236,46 +909,9 @@ foreach(_wave_gui_test IN ITEMS
         "WAVEWORKBENCH_RECOVERY_DIR=${CMAKE_BINARY_DIR}/test-recovery/${_wave_gui_test}"
         "WAVEWORKBENCH_SETTINGS_DIR=${CMAKE_BINARY_DIR}/test-settings/${_wave_gui_test}")
 endforeach()
-set_tests_properties(wave-app-smoke wave-example-smoke wave-simulation-result-window-smoke wave-simulation-controls-smoke wave-simulation-stop-smoke wave-autosave-smoke wave-file-conflict-smoke wave-lane-removal-smoke wave-lane-reorder-smoke wave-lane-autoscroll-smoke wave-hidden-lane-smoke wave-group-header-smoke wave-group-creation-smoke wave-group-batch-smoke wave-group-membership-smoke wave-signal-header-smoke wave-canvas-add-lane-smoke wave-cursor-mode-smoke wave-wave-edit-smoke wave-wave-edit-autoscroll-smoke wave-new-project-smoke wave-user-journey-smoke wave-edit-menu-smoke wave-waveform-only-smoke wave-uri-smoke wave-uri-invalid-id-smoke wave-scenario-switch-smoke PROPERTIES
+set_tests_properties(wave-app-smoke wave-example-smoke wave-autosave-smoke wave-file-conflict-smoke wave-lane-removal-smoke wave-lane-reorder-smoke wave-lane-autoscroll-smoke wave-hidden-lane-smoke wave-group-header-smoke wave-group-creation-smoke wave-group-batch-smoke wave-group-membership-smoke wave-signal-header-smoke wave-canvas-add-lane-smoke wave-cursor-mode-smoke wave-wave-edit-smoke wave-wave-edit-autoscroll-smoke wave-new-project-smoke wave-user-journey-smoke wave-edit-menu-smoke wave-waveform-only-smoke wave-uri-smoke wave-uri-invalid-id-smoke wave-scenario-switch-smoke PROPERTIES
     TIMEOUT 20
 )
-if(TEST wave-fst-on-demand-ui-smoke)
-    set_tests_properties(wave-fst-on-demand-ui-smoke PROPERTIES
-        ENVIRONMENT_MODIFICATION
-            "PATH=path_list_prepend:${CMAKE_BINARY_DIR};PATH=path_list_prepend:${_wave_qt_bin_dir};PATH=path_list_prepend:${_wave_compiler_bin_dir}"
-        ENVIRONMENT "${_wave_test_environment}"
-        TIMEOUT 20)
-    set_property(TEST wave-fst-on-demand-ui-smoke APPEND PROPERTY ENVIRONMENT
-        "WAVEWORKBENCH_RECOVERY_DIR=${CMAKE_BINARY_DIR}/test-recovery/wave-fst-on-demand-ui-smoke"
-        "WAVEWORKBENCH_SETTINGS_DIR=${CMAKE_BINARY_DIR}/test-settings/wave-fst-on-demand-ui-smoke")
-endif()
-set_property(TEST wave-simulation-controls-smoke APPEND PROPERTY ENVIRONMENT
-    "WAVE_SIMULATOR_FIXTURE=$<TARGET_FILE:wave-simulator-fixture>")
-set_property(TEST wave-simulation-stop-smoke APPEND PROPERTY ENVIRONMENT
-    "WAVE_SIMULATOR_FIXTURE=$<TARGET_FILE:wave-toolchain-fixture-hang>")
-set(_wave_fixed_fixture_tests
-    wave-fixed-fixture-cli-smoke
-    wave-fixed-fixture-ui-smoke
-    wave-expected-actual-ui-smoke
-    wave-structured-input-ui-smoke
-    wave-stub-selection-ui-smoke)
-list(APPEND _wave_fixed_fixture_tests wave-multi-scenario-batch-ui-smoke)
-list(APPEND _wave_fixed_fixture_tests wave-source-navigation-ui-smoke)
-if(TEST wave-fixed-fixture-real-verilator)
-    list(APPEND _wave_fixed_fixture_tests wave-fixed-fixture-real-verilator)
-endif()
-set_tests_properties(${_wave_fixed_fixture_tests} PROPERTIES
-    ENVIRONMENT_MODIFICATION
-        "PATH=path_list_prepend:${CMAKE_BINARY_DIR};PATH=path_list_prepend:${_wave_qt_bin_dir};PATH=path_list_prepend:${_wave_compiler_bin_dir}"
-    ENVIRONMENT "${_wave_test_environment}"
-    TIMEOUT 180
-)
-set_property(TEST wave-multi-scenario-batch-ui-smoke APPEND PROPERTY ENVIRONMENT
-    "WAVEWORKBENCH_RECOVERY_DIR=${CMAKE_BINARY_DIR}/test-recovery/wave-multi-scenario-batch-ui-smoke"
-    "WAVEWORKBENCH_SETTINGS_DIR=${CMAKE_BINARY_DIR}/test-settings/wave-multi-scenario-batch-ui-smoke")
-set_property(TEST wave-source-navigation-ui-smoke APPEND PROPERTY ENVIRONMENT
-    "WAVEWORKBENCH_RECOVERY_DIR=${CMAKE_BINARY_DIR}/test-recovery/wave-source-navigation-ui-smoke"
-    "WAVEWORKBENCH_SETTINGS_DIR=${CMAKE_BINARY_DIR}/test-settings/wave-source-navigation-ui-smoke")
 if(WIN32)
     set_tests_properties(
         wave-cli-powershell-stdin-smoke
@@ -1306,32 +942,6 @@ set_tests_properties(wave-canvas-group-regression-test PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR};PATH=path_list_prepend:${_wave_qt_bin_dir};PATH=path_list_prepend:${_wave_compiler_bin_dir}"
     TIMEOUT 30)
 
-add_executable(wave-vcd-import-regression-test vcd_import_regression_test.cpp)
-target_link_libraries(wave-vcd-import-regression-test PRIVATE wavewidgets wavetrace Qt6::Test)
-wave_enable_warnings(wave-vcd-import-regression-test)
-add_test(NAME wave-vcd-import-regression-test
-    COMMAND "${CMAKE_COMMAND}"
-        "-DTEST_EXE=$<TARGET_FILE:wave-vcd-import-regression-test>"
-        "-DLOG_FILE=${CMAKE_BINARY_DIR}/vcd-import-regression.txt"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/run_ela_ui_test.cmake")
-set_tests_properties(wave-vcd-import-regression-test PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1;QT_QPA_FONTDIR=${CMAKE_BINARY_DIR}/test-fonts"
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR};PATH=path_list_prepend:${_wave_qt_bin_dir};PATH=path_list_prepend:${_wave_compiler_bin_dir}"
-    TIMEOUT 30)
-
-add_executable(wave-trace-session-regression-test trace_session_regression_test.cpp)
-target_link_libraries(wave-trace-session-regression-test PRIVATE wavewidgets waveproject wavetrace Qt6::Test)
-wave_enable_warnings(wave-trace-session-regression-test)
-add_test(NAME wave-trace-session-regression-test
-    COMMAND "${CMAKE_COMMAND}"
-        "-DTEST_EXE=$<TARGET_FILE:wave-trace-session-regression-test>"
-        "-DLOG_FILE=${CMAKE_BINARY_DIR}/trace-session-regression.txt"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/run_ela_ui_test.cmake")
-set_tests_properties(wave-trace-session-regression-test PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1;WAVEWORKBENCH_REDUCED_MOTION=1;QT_QPA_FONTDIR=${CMAKE_BINARY_DIR}/test-fonts"
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR};PATH=path_list_prepend:${_wave_qt_bin_dir};PATH=path_list_prepend:${_wave_compiler_bin_dir}"
-    LABELS "regression" TIMEOUT 30 RUN_SERIAL TRUE)
-
 add_test(NAME wave-group-canvas-benchmark COMMAND wave-group-canvas-benchmark small-group)
 set_tests_properties(wave-group-canvas-benchmark PROPERTIES
     ENVIRONMENT "${_wave_test_environment}"
@@ -1345,19 +955,13 @@ add_executable(wave-image-pair-recovery-test image_pair_recovery_test.cpp)
 target_include_directories(wave-image-pair-recovery-test PRIVATE ${PROJECT_SOURCE_DIR}/src/wavegenerate/src)
 target_link_libraries(wave-image-pair-recovery-test PRIVATE wavegenerate Qt6::Test)
 wave_enable_warnings(wave-image-pair-recovery-test)
-add_executable(wave-simulation-clock-test simulation_clock_test.cpp)
-target_link_libraries(wave-simulation-clock-test PRIVATE wavesim wavecore Qt6::Test)
-target_compile_definitions(wave-simulation-clock-test PRIVATE
-    WAVE_SOURCE_DIR="${CMAKE_SOURCE_DIR}" WAVE_TEST_CXX="${CMAKE_CXX_COMPILER}" WAVE_CXX_ID="${CMAKE_CXX_COMPILER_ID}")
-add_dependencies(wave-simulation-clock-test wave-verilator-fixture wave-toolchain-fixture-ready wave-simulator-fixture)
-wave_enable_warnings(wave-simulation-clock-test)
-foreach(_wave_export_simulation_test IN ITEMS wave-export-navigation-test wave-image-pair-recovery-test wave-simulation-clock-test)
-    add_test(NAME ${_wave_export_simulation_test}
+foreach(_wave_export_test IN ITEMS wave-export-navigation-test wave-image-pair-recovery-test)
+    add_test(NAME ${_wave_export_test}
         COMMAND "${CMAKE_COMMAND}"
-            "-DTEST_EXE=$<TARGET_FILE:${_wave_export_simulation_test}>"
-            "-DLOG_FILE=${CMAKE_BINARY_DIR}/${_wave_export_simulation_test}.txt"
+            "-DTEST_EXE=$<TARGET_FILE:${_wave_export_test}>"
+            "-DLOG_FILE=${CMAKE_BINARY_DIR}/${_wave_export_test}.txt"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/run_ela_ui_test.cmake")
-    set_tests_properties(${_wave_export_simulation_test} PROPERTIES
+    set_tests_properties(${_wave_export_test} PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1;WAVEWORKBENCH_REDUCED_MOTION=1;QT_QPA_FONTDIR=${CMAKE_BINARY_DIR}/test-fonts"
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR};PATH=path_list_prepend:${_wave_qt_bin_dir};PATH=path_list_prepend:${_wave_compiler_bin_dir}"
         LABELS "regression" TIMEOUT 30 RUN_SERIAL TRUE)

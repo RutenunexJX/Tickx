@@ -375,11 +375,6 @@ QByteArray makeWorkspaceManifest(
         QStringLiteral(
             "wave-generate <project.wave.json> <workspace> "
             "[--scenario=SELECTOR]"));
-    commands.insert(
-        QStringLiteral("compare"),
-        QStringLiteral(
-            "wave-compare <project.wave.json> <output-directory> "
-            "[--scenario=SELECTOR]"));
     root.insert(QStringLiteral("cli"), commands);
     return QJsonDocument(root).toJson(QJsonDocument::Indented);
 }
@@ -439,15 +434,13 @@ LaunchRequestResult parseWaveWorkbenchUri(const QUrl& uri)
     LaunchRequest request;
     if (scheme == QStringLiteral("waveworkbench")) {
         const auto action = uri.host().toLower();
-        if (action != QStringLiteral("open")
-            && action != QStringLiteral("compare")) {
-            result.error = QStringLiteral("URI action must be open or compare");
+        if (action != QStringLiteral("open")) {
+            result.error = QStringLiteral("Unsupported waveform URI action");
             return result;
         }
         request.scenarioId = query.queryItemValue(
             QStringLiteral("scenario"),
             QUrl::FullyDecoded);
-        request.compareMode = action == QStringLiteral("compare");
     } else if (scheme == QStringLiteral("wave")) {
         if (uri.host().compare(
                 QStringLiteral("scenario"),
@@ -485,11 +478,11 @@ LaunchRequestResult parseWaveWorkbenchUri(const QUrl& uri)
     request.markerId = query.queryItemValue(
         QStringLiteral("marker"),
         QUrl::FullyDecoded);
-    request.compareMode = request.compareMode
-        || query.queryItemValue(QStringLiteral("mode")).compare(
-               QStringLiteral("compare"),
-               Qt::CaseInsensitive)
-            == 0;
+    const auto mode = query.queryItemValue(QStringLiteral("mode"));
+    if (!mode.isEmpty() && mode != QStringLiteral("open")) {
+        result.error = QStringLiteral("Unsupported waveform URI mode");
+        return result;
+    }
     if (request.projectPath.isEmpty()) {
         result.error = QStringLiteral("URI project query item is required");
         return result;

@@ -18,14 +18,12 @@ endif()
 
 string(JSON command_count GET "${capabilities_json}" compatibilityCommandCount)
 set(found_generate FALSE)
-set(found_compare FALSE)
 set(found_bridge FALSE)
 math(EXPR command_last "${command_count} - 1")
 foreach(command_index RANGE 0 ${command_last})
     string(JSON command_name
         GET "${capabilities_json}" compatibilityCommands ${command_index} name)
     if(command_name STREQUAL "generate"
-       OR command_name STREQUAL "compare"
        OR command_name STREQUAL "bridge")
         string(JSON compatibility_adapter
             GET "${capabilities_json}" compatibilityCommands ${command_index}
@@ -40,7 +38,7 @@ foreach(command_index RANGE 0 ${command_last})
         set(found_${command_name} TRUE)
     endif()
 endforeach()
-if(NOT found_generate OR NOT found_compare OR NOT found_bridge)
+if(NOT command_count EQUAL 2 OR NOT found_generate OR NOT found_bridge)
     message(FATAL_ERROR
         "capabilities omitted one or more compatibility adapters")
 endif()
@@ -121,22 +119,24 @@ if(NOT images_result EQUAL 0 OR NOT retained STREQUAL "old testbench"
     message(FATAL_ERROR "Image-only export failed to preserve the earlier output: ${images_error}")
 endif()
 
-execute_process(
-    COMMAND "${WAVE_CLI}" compare "${PROJECT}" "${OUTPUT}/compare"
-    RESULT_VARIABLE compare_result
-    OUTPUT_VARIABLE compare_output
-    ERROR_VARIABLE compare_error
-)
-if(NOT compare_result EQUAL 0)
-    message(FATAL_ERROR
-        "wave-cli compare forwarding failed: ${compare_error}")
+execute_process(COMMAND "${WAVE_CLI}" compare "${PROJECT}" "${OUTPUT}/compare"
+    RESULT_VARIABLE retired_result)
+if(NOT retired_result EQUAL 2 OR EXISTS "${OUTPUT}/compare")
+    message(FATAL_ERROR "Removed comparison command was accepted")
 endif()
-file(GLOB compare_reports "${OUTPUT}/compare/*")
-list(LENGTH compare_reports compare_count)
-if(NOT compare_count EQUAL 3)
-    message(FATAL_ERROR
-        "wave-cli compare produced ${compare_count} reports instead of 3")
-endif()
+foreach(command IN ITEMS run probe)
+    execute_process(COMMAND "${WAVE_CLI}" "${command}" RESULT_VARIABLE retired_result)
+    if(NOT retired_result EQUAL 2)
+        message(FATAL_ERROR "Unexpected exit code for the retired ${command} command")
+    endif()
+endforeach()
+foreach(command IN ITEMS import-module import-stimulus export-stimulus)
+    execute_process(COMMAND "${WAVE_CLI}" bridge "${command}" "${PROJECT}" "${OUTPUT}/retired.json"
+        RESULT_VARIABLE retired_result)
+    if(NOT retired_result EQUAL 2 OR EXISTS "${OUTPUT}/retired.json")
+        message(FATAL_ERROR "Unexpected output for the retired ${command} bridge operation")
+    endif()
+endforeach()
 
 execute_process(
     COMMAND "${WAVE_CLI}" bridge describe "${PROJECT}"

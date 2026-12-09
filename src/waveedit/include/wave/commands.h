@@ -23,7 +23,6 @@ public:
     [[nodiscard]] virtual std::string description() const = 0;
     [[nodiscard]] virtual bool hasEffect() const noexcept { return true; }
     // Include inactive snapshots so Save As can relocate undo/redo references.
-    virtual void visitTracePaths(const std::function<void(std::string&)>&) {}
 };
 
 class CommandStack {
@@ -35,7 +34,6 @@ public:
     bool undo();
     bool redo();
     void clear() noexcept;
-    void visitTracePaths(const std::function<void(std::string&)>& visitor);
 
     [[nodiscard]] bool canUndo() const noexcept;
     [[nodiscard]] bool canRedo() const noexcept;
@@ -565,17 +563,10 @@ public:
     [[nodiscard]] std::string description() const override;
 
 private:
-    struct TraceMapping {
-        std::string traceId;
-        std::string signalId;
-    };
-
-    Project* project_;
     ScenarioRef scenario_;
     std::string laneId_;
     Scenario beforeScenario_;
     Scenario afterScenario_;
-    std::vector<TraceMapping> removedTraceMappings_;
     bool removesGroup_{false};
 };
 
@@ -591,89 +582,10 @@ public:
     [[nodiscard]] std::string description() const override;
 
 private:
-    struct TraceMapping {
-        std::string traceId;
-        std::string laneId;
-        std::string signalId;
-    };
-
-    Project* project_;
     ScenarioRef scenario_;
     std::vector<std::string> laneIds_;
     Scenario beforeScenario_;
     Scenario afterScenario_;
-    std::vector<TraceMapping> removedTraceMappings_;
-};
-
-class RemoveTraceMappingAtIndexCommand final : public EditCommand {
-public:
-    RemoveTraceMappingAtIndexCommand(
-        Project& project,
-        std::size_t traceIndex,
-        ImportedTrace expected,
-        std::string expectedLaneId);
-
-    void redo() override;
-    void undo() override;
-    void visitTracePaths(const std::function<void(std::string&)>& visitor) override;
-    [[nodiscard]] std::string description() const override;
-    [[nodiscard]] bool hasEffect() const noexcept override;
-
-private:
-    Project* project_;
-    std::size_t traceIndex_;
-    ImportedTrace expected_;
-    std::string expectedLaneId_;
-    std::optional<std::vector<ImportedTrace>> before_;
-    std::optional<std::vector<ImportedTrace>> after_;
-};
-
-class ChangeTraceIdentityAtIndexCommand final : public EditCommand {
-public:
-    ChangeTraceIdentityAtIndexCommand(
-        Project& project,
-        std::size_t traceIndex,
-        ImportedTrace expected,
-        std::string replacementId);
-
-    void redo() override;
-    void undo() override;
-    void visitTracePaths(const std::function<void(std::string&)>& visitor) override;
-    [[nodiscard]] std::string description() const override;
-    [[nodiscard]] bool hasEffect() const noexcept override;
-
-private:
-    Project* project_;
-    std::size_t traceIndex_;
-    ImportedTrace expected_;
-    std::string replacementId_;
-    std::optional<std::vector<ImportedTrace>> before_;
-    std::optional<std::vector<ImportedTrace>> after_;
-};
-
-class ChangeTraceSourceAtIndexCommand final : public EditCommand {
-public:
-    ChangeTraceSourceAtIndexCommand(
-        Project& project,
-        std::size_t traceIndex,
-        ImportedTrace expected,
-        std::string replacementPath,
-        std::string replacementFormat);
-
-    void redo() override;
-    void undo() override;
-    void visitTracePaths(const std::function<void(std::string&)>& visitor) override;
-    [[nodiscard]] std::string description() const override;
-    [[nodiscard]] bool hasEffect() const noexcept override;
-
-private:
-    Project* project_;
-    std::size_t traceIndex_;
-    ImportedTrace expected_;
-    std::string replacementPath_;
-    std::string replacementFormat_;
-    std::optional<std::vector<ImportedTrace>> before_;
-    std::optional<std::vector<ImportedTrace>> after_;
 };
 
 class MoveLaneCommand final : public EditCommand {
