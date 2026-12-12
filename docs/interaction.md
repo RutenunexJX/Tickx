@@ -186,10 +186,10 @@ Current interaction guide. The following is usage documentation, not an iteratio
   已不存在的 Segment。新建 Bus/Enum 的隐式 `X` 拍与显式值拍使用同一 Beat 选择；编辑合法草稿后
   单击另一拍、双击 Segment 或右键打开菜单均在提交旧值后直接进入新目标。以上清除均为一个 Undo，
   重复清除只反馈 `no values changed`。
-- Clock 波形右键可对一拍执行 Gate、Drive X 或 Run。Run 清除该拍覆盖后保持拍级选择，并显示
+- Clock 波形右键可对一拍执行 Gate、Set X 或 Run。Run 清除该拍覆盖后保持拍级选择，并显示
   `restored normal clock waveform` 与撤销提示；已正常运行时显示 `no values changed`，不新增
   Undo 或清除 Redo。Wave Edit 选中 Clock 后也可直接按 `G`、`X`、`R` 对当前完整周期执行
-  Gate、Drive X、Run，结果继续保持该周期选中并使用同一命令栈。
+  Gate、Set X、Run，结果继续保持该周期选中并使用同一命令栈。
 - 显式时间范围的 Clear（Clock 显示为 Run）在点击前投影真实清除结果：只有至少一条目标信号存在
   显式值或覆盖时才可用。安全操作直接说明受影响信号数、精确范围以及
   `No Relation will be removed`；若会清理依赖，按钮改为琥珀色 `Clear ⚠N`，悬浮说明列出准确

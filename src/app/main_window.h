@@ -36,13 +36,9 @@ class QLineEdit;
 class QMenu;
 class QProgressBar;
 class QPushButton;
-class QSplitter;
-class QTableWidget;
-class QTabWidget;
 class QToolButton;
 class QTimer;
 class QWidget;
-class QTreeWidget;
 
 namespace wave {
 
@@ -104,16 +100,6 @@ private slots:
     void removeSelectedLane();
     void moveSelectedLaneUp();
     void moveSelectedLaneDown();
-    void editSelectedClock();
-    void addEvent();
-    void removeSelectedEvent();
-    void eventCellChanged(int row, int column);
-    void revealSelectedEvent();
-    void selectEventRow(const QString& eventId);
-    void selectRelationRow(const QString& relationId);
-    void revealValidationIssue(int row, int column);
-    void relationCellChanged(int row, int column);
-    void removeSelectedRelation();
     void exportArtifacts();
     void exportPinloomEntry();
     void startAutosave();
@@ -225,14 +211,6 @@ private:
     void closeGoToTime(bool announce = true);
     void submitGoToTime();
     void syncGoToTimeEditor(bool replaceInput);
-    void createDocks();
-    void populateSignalTree();
-    void populateClockTree();
-    void populateGroupTree();
-    void populateLinkedResources();
-    void populateBottomTables();
-    void populateRelationTable();
-    void populateValidationTable();
     [[nodiscard]] QString selectedLaneIdForEditing() const;
     [[nodiscard]] bool commitPendingEdits();
     void addQuickLane(LaneKind kind);
@@ -301,15 +279,6 @@ private:
     std::uint64_t externalRevision_{0};
     std::uint64_t cleanExternalRevision_{0};
     WaveCanvas* canvas_{nullptr};
-    QTreeWidget* signalTree_{nullptr};
-    QTreeWidget* clockTree_{nullptr};
-    QTreeWidget* groupTree_{nullptr};
-    QTreeWidget* resourceTree_{nullptr};
-    QTreeWidget* inspectorTree_{nullptr};
-    QTableWidget* eventTable_{nullptr};
-    QTableWidget* relationTable_{nullptr};
-    QTableWidget* validationTable_{nullptr};
-    QTabWidget* bottomTabs_{nullptr};
     QLabel* scenarioSelectorLabel_{nullptr};
     QComboBox* scenarioSelector_{nullptr};
     QAction* scenarioSelectorLabelAction_{nullptr};
@@ -371,7 +340,6 @@ private:
     QAction* signalFindAction_{nullptr};
     QAction* goToTimeAction_{nullptr};
     QAction* pinloomAction_{nullptr};
-    bool populatingTables_{false};
     QTimer* scenarioLocationMemoryTimer_{nullptr};
     QTimer* autosaveTimer_{nullptr};
     QFutureWatcher<QPair<quint64, QString>>* autosaveWatcher_{nullptr};

@@ -840,8 +840,7 @@ void clearSegmentRange(Lane& lane, const Tick start, const Tick end)
 
 void synchronizeLaneEventsFromSegments(
     Scenario& scenario,
-    const std::string_view laneId,
-    const EventAction action)
+    const std::string_view laneId)
 {
     auto* lane = findLane(scenario, laneId);
     if (!lane || lane->kind == LaneKind::Clock || lane->kind == LaneKind::Group) {
@@ -886,11 +885,10 @@ void synchronizeLaneEventsFromSegments(
             });
         }
 
-        const auto eventAction = index == linkedEvents.size() ? action : linkedEvents[index].action;
-        // Bit gaps are implicit 0. A same-value boundary is not a draggable
-        // edge; keep the Segment, initial drive and explicit non-drive actions.
+        // Bit gaps are implicit 0. Keep the initial value and explicit annotations.
         if (lane->kind == LaneKind::Bit && segment.start > 0
-            && segment.value == previousValue && eventAction == EventAction::Drive) {
+            && segment.value == previousValue
+            && (index == linkedEvents.size() || linkedEvents[index].action == EventAction::Toggle)) {
             continue;
         }
 
@@ -900,7 +898,6 @@ void synchronizeLaneEventsFromSegments(
             event = std::move(linkedEvents[index]);
         } else {
             event.id = makeStableId("event");
-            event.action = action;
             event.description = "Waveform segment";
         }
         event.laneId = std::string(laneId);
@@ -998,31 +995,25 @@ std::optional<ClockEdge> clockEdgeFromString(const std::string_view text) noexce
 std::string_view toString(const EventAction action) noexcept
 {
     switch (action) {
-    case EventAction::Drive: return "drive";
-    case EventAction::Expect: return "expect";
     case EventAction::Pulse: return "pulse";
     case EventAction::Toggle: return "toggle";
     case EventAction::SendFrame: return "send-frame";
     case EventAction::ReceiveFrame: return "receive-frame";
     case EventAction::Marker: return "marker";
     case EventAction::Note: return "note";
-    case EventAction::WaitCondition: return "wait-condition";
     }
-    return "drive";
+    return "toggle";
 }
 
 std::optional<EventAction> eventActionFromString(const std::string_view text) noexcept
 {
     return enumFromString<EventAction>(text, {
-        {"drive", EventAction::Drive},
-        {"expect", EventAction::Expect},
         {"pulse", EventAction::Pulse},
         {"toggle", EventAction::Toggle},
         {"send-frame", EventAction::SendFrame},
         {"receive-frame", EventAction::ReceiveFrame},
         {"marker", EventAction::Marker},
         {"note", EventAction::Note},
-        {"wait-condition", EventAction::WaitCondition},
     });
 }
 

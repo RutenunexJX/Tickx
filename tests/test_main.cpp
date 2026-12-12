@@ -292,7 +292,6 @@ void testClockOverridesAndRetiming()
     secondaryEvent.id = "event-secondary-cycle";
     secondaryEvent.laneId = "lane-secondary";
     secondaryEvent.tick = 50'000;
-    secondaryEvent.action = wave::EventAction::Drive;
     secondaryEvent.value = "0";
     secondaryEvent.clockDomainId = "clock-main";
     secondaryEvent.cycle = 5;
@@ -4454,10 +4453,16 @@ void testWaveformExports()
 void testSerializationRoundTrip()
 {
     auto project = wave::makeDemonstrationProject();
-    project.extensions.emplace("importedTraces", R"([{"format":"future","path":"missing/capture.vcd"}])");
-    project.extensions.emplace("waveSimulation.session", R"({"external":"missing/manifest.json"})");
+    project.extensions.emplace("vendor.layout", R"({"external":"missing/layout.json"})");
     project.extensions.emplace("futureRoot", R"({"enabled":true,"level":3})");
     project.scenarios.front().lanes.front().extensions.emplace("futureLane", R"(["a",2])");
+    project.scenarios.front().events.front().extensions.emplace("action", R"("custom-edge")");
+    wave::Event annotation;
+    annotation.id = "annotation";
+    annotation.action = wave::EventAction::Note;
+    annotation.extensions.emplace("action", R"("custom-annotation")");
+    annotation.extensions.emplace("vendor", R"({"text":"preserve"})");
+    project.scenarios.front().events.push_back(annotation);
     project.clockDomains.front().extensions.emplace("futureClock", R"("preserved")");
     project.timeBaseExtensions.emplace("vendor", R"({"enabled":true,"epochs":[0,null,{"label":"sync"}]})");
     project.exportSettings.emplace("dpi", "300");
@@ -5152,7 +5157,7 @@ void testAutomationContracts()
 
     wave::AutomationNewProjectOptions newOptions;
     newOptions.projectName = "CLI sequence";
-    newOptions.scenarioName = "Stimulus";
+    newOptions.scenarioName = "Drawing";
     newOptions.duration = 60'000;
     const auto created =
         wave::createProjectForAutomation(newOptions);
@@ -5165,7 +5170,7 @@ void testAutomationContracts()
                 == wave::serializeProject(*repeatedCreated.project)
             && created.project->name == "CLI sequence"
             && created.project->scenarios.size() == 1
-            && created.project->scenarios.front().name == "Stimulus"
+            && created.project->scenarios.front().name == "Drawing"
             && created.project->scenarios.front().duration == 60'000
             && created.project->scenarios.front().lanes.empty(),
         "automation new-project result is not deterministic or blank");
@@ -5824,7 +5829,7 @@ void testAutomationContracts()
     const QJsonObject namedSequenceBatch{
         {QStringLiteral("schema"),
          QString::fromLatin1(wave::AutomationBatchSchema)},
-        {QStringLiteral("scenarioId"), QStringLiteral("STIMULUS")},
+        {QStringLiteral("scenarioId"), QStringLiteral("DRAWING")},
         {QStringLiteral("operations"), namedOperations},
     };
     const auto namedSequenced = wave::applyAutomationBatch(
@@ -6057,7 +6062,7 @@ void testAutomationContracts()
     const QJsonObject symbolicBatch{
         {QStringLiteral("schema"),
          QString::fromLatin1(wave::AutomationBatchSchema)},
-        {QStringLiteral("scenarioId"), QStringLiteral("STIMULUS")},
+        {QStringLiteral("scenarioId"), QStringLiteral("DRAWING")},
         {QStringLiteral("operations"),
          QJsonArray{
              QJsonObject{
@@ -6198,7 +6203,7 @@ void testAutomationContracts()
     const QJsonObject symbolicUpdateBatch{
         {QStringLiteral("schema"),
          QString::fromLatin1(wave::AutomationBatchSchema)},
-        {QStringLiteral("scenarioId"), QStringLiteral("Stimulus")},
+        {QStringLiteral("scenarioId"), QStringLiteral("Drawing")},
         {QStringLiteral("operations"),
          QJsonArray{
              QJsonObject{
@@ -6339,7 +6344,7 @@ void testAutomationContracts()
     const QJsonObject intentBatch{
         {QStringLiteral("schema"),
          QString::fromLatin1(wave::AutomationBatchSchema)},
-        {QStringLiteral("scenarioId"), QStringLiteral("Stimulus")},
+        {QStringLiteral("scenarioId"), QStringLiteral("Drawing")},
         {QStringLiteral("operations"),
          QJsonArray{
              QJsonObject{
@@ -11343,7 +11348,7 @@ void testAutomationStructuredEventValidationContracts()
                    QStringLiteral("withinScenario")).toBool()
             && missingContext.value(
                    QStringLiteral("action")).toString()
-                == QStringLiteral("drive")
+                == QStringLiteral("toggle")
             && missingContext.value(
                    QStringLiteral("value")).toString()
                 == QStringLiteral("1")

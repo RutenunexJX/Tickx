@@ -374,15 +374,15 @@ private slots:
         wave::synchronizeLaneEventsFromSegments(scenario, "bit");
         QCOMPARE(scenario, stable);
 
-        wave::Event expectation;
-        expectation.id = "explicit-expect-zero"; expectation.laneId = "bit";
-        expectation.tick = 20; expectation.value = "0";
-        expectation.action = wave::EventAction::Expect;
-        expectation.waveformLinked = true; expectation.linkedSegmentId = "flat";
-        scenario.events.push_back(expectation);
+        wave::Event pulse;
+        pulse.id = "explicit-pulse-zero"; pulse.laneId = "bit";
+        pulse.tick = 20; pulse.value = "0";
+        pulse.action = wave::EventAction::Pulse;
+        pulse.waveformLinked = true; pulse.linkedSegmentId = "flat";
+        scenario.events.push_back(pulse);
         wave::synchronizeLaneEventsFromSegments(scenario, "bit");
-        const auto* kept = wave::findEvent(scenario, expectation.id);
-        QVERIFY(kept); QCOMPARE(*kept, expectation);
+        const auto* kept = wave::findEvent(scenario, pulse.id);
+        QVERIFY(kept); QCOMPARE(*kept, pulse);
         QCOMPARE(f.lane().segments, segments);
     }
 
@@ -392,16 +392,16 @@ private slots:
         auto& scenario = f.project.scenarios.front();
         const auto before = scenario;
         wave::Event event;
-        event.id = "no-edge-drive"; event.laneId = "bit";
+        event.id = "flat-value"; event.laneId = "bit";
         event.tick = 10; event.value = "0";
         QVERIFY_EXCEPTION_THROWN(f.commands.execute(
             std::make_unique<wave::AddEventCommand>(scenario, event)), std::invalid_argument);
         QCOMPARE(scenario, before);
         QCOMPARE(f.commands.size(), std::size_t(0));
-        event.id = "explicit-expect"; event.action = wave::EventAction::Expect;
+        event.id = "explicit-pulse"; event.action = wave::EventAction::Pulse;
         QVERIFY(f.commands.execute(std::make_unique<wave::AddEventCommand>(scenario, event)));
         const auto* added = wave::findEvent(scenario, event.id);
-        QVERIFY(added); QVERIFY(added->action == wave::EventAction::Expect);
+        QVERIFY(added); QVERIFY(added->action == wave::EventAction::Pulse);
         QVERIFY(f.commands.undo()); QCOMPARE(scenario, before);
     }
 
@@ -801,7 +801,6 @@ private slots:
         QVERIFY(f.commands.redo());
         f.canvas.refreshModel();
         QCOMPARE(f.lane(2).segments.front().value, "text:" + label.toStdString());
-        // Plain numeric errors remain errors; text is never a made-up simulation value.
         QVERIFY(!wave::validateLaneValue(f.lane(2), "0x1ff").valid);
         QVERIFY(!wave::validateLaneValue(f.lane(2), "IDLE").valid);
         QVERIFY(!wave::validateLaneValue(f.lane(2), "text:").valid);

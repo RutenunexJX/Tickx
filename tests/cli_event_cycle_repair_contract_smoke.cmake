@@ -23,8 +23,8 @@ file(REMOVE
 file(SHA256 "${PROJECT}" source_sha_before)
 file(READ "${PROJECT}" source_json)
 string(REPLACE
-    "\"id\": \"event-ack-high\", \"laneId\": \"lane-ack\", \"timeTick\": \"110000\", \"action\": \"expect\", \"value\": \"1\", \"expectedResult\": \"ack rises\", \"clockDomainId\": \"clock-main\", \"description\""
-    "\"id\": \"event-ack-high\", \"laneId\": \"lane-ack\", \"timeTick\": \"110000\", \"action\": \"expect\", \"value\": \"1\", \"expectedResult\": \"ack rises\", \"clockDomainId\": \"clock-main\", \"cycle\": \"8\", \"description\""
+    "\"id\": \"event-ack-high\", \"laneId\": \"lane-ack\", \"timeTick\": \"110000\", \"action\": \"toggle\", \"value\": \"1\", \"clockDomainId\": \"clock-main\", \"description\""
+    "\"id\": \"event-ack-high\", \"laneId\": \"lane-ack\", \"timeTick\": \"110000\", \"action\": \"toggle\", \"value\": \"1\", \"clockDomainId\": \"clock-main\", \"cycle\": \"8\", \"description\""
     broken_json
     "${source_json}")
 if(broken_json STREQUAL source_json)

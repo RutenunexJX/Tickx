@@ -91,9 +91,6 @@ constexpr wave::Tick Duration =
                 (eventIndex * SegmentsPerLane / EventsPerLane)
                 * SegmentWidth
                 + (laneIndex % 500));
-            event.action = eventIndex % 2 == 0
-                ? wave::EventAction::Drive
-                : wave::EventAction::Expect;
             event.value = eventIndex % 2 == 0 ? "0" : "1";
             scenario.events.push_back(std::move(event));
         }

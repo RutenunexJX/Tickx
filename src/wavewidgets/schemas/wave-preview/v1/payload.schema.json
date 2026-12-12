@@ -8,7 +8,7 @@
   "properties": {
     "contract": { "const": "wave-preview/v1" },
     "generation": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
-    "mode": { "enum": ["symbolic", "simulated"] },
+    "mode": { "const": "symbolic" },
     "timebase": {
       "type": "object",
       "additionalProperties": false,

@@ -13,7 +13,7 @@ file(REMOVE "${created_output}" "${updated_output}" "${invalid_output}")
 
 execute_process(
     COMMAND "${WAVE_CLI}" new "${OUTPUT}"
-            "--name=Symbolic stimulus"
+            "--name=Symbolic waveform"
             "--duration=40 ns"
             "--operations=${NEW_OPERATIONS}"
             --dry-run
@@ -42,7 +42,7 @@ endif()
 
 execute_process(
     COMMAND "${WAVE_CLI}" new "${OUTPUT}"
-            "--name=Symbolic stimulus"
+            "--name=Symbolic waveform"
             "--duration=40 ns"
             "--operations=${NEW_OPERATIONS}"
     RESULT_VARIABLE new_code

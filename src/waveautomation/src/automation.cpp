@@ -145,8 +145,6 @@ QJsonObject eventObject(const Event& event)
         {QStringLiteral("timeTick"), integerValue(event.tick)},
         {QStringLiteral("action"), QString::fromLatin1(toString(event.action).data())},
         {QStringLiteral("value"), QString::fromStdString(event.value)},
-        {QStringLiteral("expectedResult"),
-         QString::fromStdString(event.expectedResult)},
         {QStringLiteral("clockDomainId"),
          QString::fromStdString(event.clockDomainId)},
         {QStringLiteral("description"),
@@ -6495,15 +6493,6 @@ bool addWaveformValidationContext(
     return true;
 }
 
-bool eventActionControlsWaveform(
-    const EventAction action)
-{
-    return action == EventAction::Drive
-        || action == EventAction::Expect
-        || action == EventAction::Pulse
-        || action == EventAction::Toggle;
-}
-
 struct EventLinkResolution {
     const Lane* lane{nullptr};
     const Segment* segment{nullptr};
@@ -6543,8 +6532,7 @@ EventLinkResolution resolveEventLink(
     const Event& event)
 {
     EventLinkResolution resolution;
-    resolution.actionSupported =
-        eventActionControlsWaveform(event.action);
+    resolution.actionSupported = isWaveformAction(event.action);
     if (event.linkedSegmentId.empty()) {
         return resolution;
     }
@@ -6791,9 +6779,6 @@ QJsonObject eventValidationObject(
              toString(event.action).data())},
         {QStringLiteral("value"),
          QString::fromStdString(event.value)},
-        {QStringLiteral("expectedResult"),
-         QString::fromStdString(
-             event.expectedResult)},
         {QStringLiteral("clockDomainId"),
          QString::fromStdString(
              event.clockDomainId)},

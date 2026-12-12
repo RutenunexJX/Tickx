@@ -36,16 +36,18 @@ enum class ClockOverrideMode {
 };
 
 enum class EventAction {
-    Drive,
-    Expect,
     Pulse,
     Toggle,
     SendFrame,
     ReceiveFrame,
     Marker,
     Note,
-    WaitCondition,
 };
+
+[[nodiscard]] constexpr bool isWaveformAction(EventAction action) noexcept
+{
+    return action == EventAction::Pulse || action == EventAction::Toggle;
+}
 
 enum class MarkerKind {
     Point,
@@ -94,9 +96,8 @@ struct Event {
     std::string id;
     std::string laneId;
     Tick tick{0};
-    EventAction action{EventAction::Drive};
+    EventAction action{EventAction::Toggle};
     std::string value;
-    std::string expectedResult;
     std::string clockDomainId;
     std::optional<std::int64_t> cycle;
     std::string description;
@@ -272,10 +273,7 @@ void setSegmentRange(
     std::string stableId = {},
     JsonExtensions extensions = {});
 void clearSegmentRange(Lane& lane, Tick start, Tick end);
-void synchronizeLaneEventsFromSegments(
-    Scenario& scenario,
-    std::string_view laneId,
-    EventAction action = EventAction::Drive);
+void synchronizeLaneEventsFromSegments(Scenario& scenario, std::string_view laneId);
 
 [[nodiscard]] std::string_view toString(LaneKind kind) noexcept;
 [[nodiscard]] std::optional<LaneKind> laneKindFromString(std::string_view text) noexcept;

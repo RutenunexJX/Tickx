@@ -13,7 +13,7 @@ file(REMOVE "${actual_output}" "${second_output}" "${invalid_output_path}")
 execute_process(
     COMMAND "${WAVE_CLI}" new "${OUTPUT}"
             "--name=Sequence fixture"
-            "--scenario-name=Stimulus"
+            "--scenario-name=Drawing"
             "--duration=60 ns"
             "--operations=${OPERATIONS}"
             --dry-run
@@ -56,7 +56,7 @@ endif()
 execute_process(
     COMMAND "${WAVE_CLI}" new "${OUTPUT}"
             "--name=Sequence fixture"
-            "--scenario-name=Stimulus"
+            "--scenario-name=Drawing"
             "--duration=60 ns"
             "--operations=${OPERATIONS}"
     RESULT_VARIABLE new_code
@@ -190,7 +190,7 @@ endif()
 execute_process(
     COMMAND "${WAVE_CLI}" new "${OUTPUT}-second"
             "--name=Sequence fixture"
-            "--scenario-name=Stimulus"
+            "--scenario-name=Drawing"
             "--duration=60 ns"
             "--operations=-"
             --dry-run

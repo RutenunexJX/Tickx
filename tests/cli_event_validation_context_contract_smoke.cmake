@@ -207,7 +207,7 @@ if(NOT object_kind STREQUAL "event"
    OR NOT time_tick EQUAL 110000
    OR NOT formatted_time STREQUAL "110 ns"
    OR NOT within_scenario
-   OR NOT action STREQUAL "expect"
+   OR NOT action STREQUAL "toggle"
    OR NOT event_value STREQUAL "1"
    OR NOT clock_resolved
    OR NOT waveform_linked

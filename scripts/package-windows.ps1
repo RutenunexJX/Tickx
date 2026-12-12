@@ -114,12 +114,13 @@ if ([string]::IsNullOrWhiteSpace($QtBinDirectory)) {
     }
 }
 
-foreach ($executable in @(
+$applicationExecutables = @(
     "Tickx.exe",
     "wave-cli.exe",
     "wave-generate.exe",
     "wave-bridge.exe"
-)) {
+)
+foreach ($executable in $applicationExecutables) {
     $executablePath = Join-Path $stageDirectory $executable
     if (-not (Test-Path -LiteralPath $executablePath -PathType Leaf)) {
         throw "Portable install omitted required executable: $executable"
@@ -130,10 +131,9 @@ foreach ($executable in @(
     }
 }
 
-$obsoleteExecutables = @("wave-workbench.exe", "WaveWorkbench.exe", "wave-sim-runner.exe", "wave-compare.exe", "wave-wellen-reader.exe")
 foreach ($executable in Get-ChildItem -LiteralPath $stageDirectory -Recurse -File -Filter "*.exe") {
-    if ($executable.Name -in $obsoleteExecutables) {
-        throw "An obsolete executable entered the Tickx package: $($executable.FullName)"
+    if ($executable.DirectoryName -ne $stageDirectory -or $executable.Name -notin $applicationExecutables) {
+        throw "Unexpected executable in the Tickx package: $($executable.FullName)"
     }
 }
 

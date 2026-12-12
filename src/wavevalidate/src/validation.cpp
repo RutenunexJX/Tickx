@@ -194,14 +194,6 @@ std::string effectiveClockDomain(const IdIndex<Lane>& lanes, const Event& event)
     return lane ? lane->clockDomainId : std::string{};
 }
 
-bool actionControlsWaveform(const EventAction action)
-{
-    return action == EventAction::Drive
-        || action == EventAction::Expect
-        || action == EventAction::Pulse
-        || action == EventAction::Toggle;
-}
-
 void appendEventCycleIssues(
     const Project& project,
     const Scenario& scenario,
@@ -330,7 +322,7 @@ void appendWaveformEventIssues(
         auto mismatch = link == links.end() || link->second.eventCount != 1
             || link->second.lane->kind == LaneKind::Clock
             || link->second.lane->kind == LaneKind::Group
-            || !actionControlsWaveform(event.action);
+            || !isWaveformAction(event.action);
         if (!mismatch) {
             const auto* linkedLane = link->second.lane;
             const auto* linkedSegment = link->second.segment;

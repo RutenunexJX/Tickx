@@ -313,9 +313,8 @@ int main(int argc, char* argv[])
                 qCritical() << "Only one project path is supported.";
                 return 2;
             }
-            if (!QFileInfo::exists(argument)
-                && (argument == "compare" || argument == "probe" || argument == "run"
-                    || argument == "run-module" || argument == "run-fixture")) {
+            const QFileInfo input(argument);
+            if (input.fileName() == argument && input.suffix().isEmpty() && !input.exists()) {
                 qCritical().noquote() << "Unknown Tickx command:" << argument;
                 return 2;
             }
@@ -14117,7 +14116,7 @@ int main(int argc, char* argv[])
             sendKey(canvas, Qt::Key_X);
             QCoreApplication::processEvents();
             if (clockOverrideAtZero() != "disabled") {
-                fail(QStringLiteral("Clock X did not drive the current period unknown"));
+                fail(QStringLiteral("Clock X did not set the current period to X"));
                 return;
             }
             sendKey(canvas, Qt::Key_R);

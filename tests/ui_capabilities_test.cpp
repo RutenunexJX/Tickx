@@ -341,7 +341,7 @@ private slots:
         auto* split = new QSplitter(body);
         layout->addWidget(split);
         auto* tree = wave::ui::tree(split);
-        tree->setHeaderLabels({QStringLiteral("Simulation signals")});
+        tree->setHeaderLabels({QStringLiteral("Drawing signals")});
         for (int group = 0; group < 64; ++group) {
             auto* parent = new QTreeWidgetItem(tree, {QStringLiteral("Module %1").arg(group)});
             for (int row = 0; row < 32; ++row)

@@ -155,13 +155,13 @@ Clock segment 数组保持原有语义，因此该能力不要求提升 schema �
 
 ## 旧工程兼容
 
-旧工程的 `importedTraces` 及历史仿真扩展按未知 JSON 字段保存。打开、编辑、另存及导出只使用工程内的绘图数据，外部录波缺失时仍可操作。
+未知 JSON 字段随工程保存。打开、编辑、另存及导出只使用工程内的绘图数据。
 
 ## Event、Relation 与 Marker
 
 版本 1 已为后续阶段定义以下持久化字段：
 
-- Event：`id`、`laneId`、`timeTick`、`action`、`value`、`expectedResult`、
+- Event：`id`、`laneId`、`timeTick`、`action`、`value`、
   `clockDomainId`、可选 `cycle`、`description`、`linkedSegmentId` 和
   `waveformLinked`。
 - Relation：`id`、`sourceEventId`、`targetEventId`、`minimumDelayTick`、
@@ -171,6 +171,9 @@ Clock segment 数组保持原有语义，因此该能力不要求提升 schema �
 Cursor 工具创建的锁定点和锁定区间分别持久化为 `Point` 与 `Interval` Marker；移动和
 删除通过 command 修改场景模型。唯一活动光标与 Shift 临时光标仅属于编辑器会话状态，
 不会序列化到工程文件。
+
+绘图时自动生成的事件沿用 `toggle`，`value` 记录该段起点的值。读到未知的 `action` 时，关联波形的事件按波形边沿处理，
+独立事件按注释处理，原字段随工程回写。
 
 `waveformLinked` 为 true 时，Event 与 `linkedSegmentId` 指向的 Segment 共同属于同一
 Scenario 聚合；任何一侧的编辑必须通过 command 同步另一侧。

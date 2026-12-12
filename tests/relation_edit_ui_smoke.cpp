@@ -55,9 +55,6 @@ namespace {
         event.id = "event-" + std::to_string(laneIndex);
         event.laneId = "lane-" + std::to_string(laneIndex);
         event.tick = EventTicks[static_cast<std::size_t>(laneIndex)];
-        event.action = laneIndex % 2 == 0
-            ? wave::EventAction::Drive
-            : wave::EventAction::Expect;
         event.value = laneIndex % 2 == 0 ? "0" : "1";
         scenario.events.push_back(std::move(event));
     }

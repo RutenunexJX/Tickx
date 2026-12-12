@@ -69,7 +69,6 @@ struct PreviewLane {
 
 struct PreviewPayload {
     qulonglong generation{0};
-    QString mode;
     QString unit;
     qint64 start{0};
     qint64 end{0};
@@ -195,18 +194,8 @@ ParseResult parsePreviewPayload(const QByteArray& bytes)
 
     PreviewPayload payload;
     payload.generation = static_cast<qulonglong>(generation);
-    if (!requiredString(root,
-                        QStringLiteral("mode"),
-                        QStringLiteral("mode"),
-                        &payload.mode,
-                        &result.error,
-                        32)) {
-        return result;
-    }
-    payload.mode = payload.mode.toLower();
-    if (payload.mode != QLatin1String("symbolic")
-        && payload.mode != QLatin1String("simulated")) {
-        result.error = QStringLiteral("mode must be symbolic or simulated");
+    if (root.value(QStringLiteral("mode")).toString().toLower() != QLatin1String("symbolic")) {
+        result.error = QStringLiteral("Unsupported waveform preview mode");
         return result;
     }
 
@@ -574,7 +563,7 @@ qulonglong WaveformView::previewGeneration() const noexcept
 
 QString WaveformView::previewMode() const
 {
-    return data_->preview ? data_->preview->mode : QString{};
+    return data_->preview ? QStringLiteral("symbolic") : QString{};
 }
 
 QString WaveformView::presentationState() const { return data_->state; }
@@ -627,10 +616,7 @@ bool WaveformView::replacePreviewPayload(const QByteArray& payload)
     setError({});
     setPresentationState(
         QStringLiteral("ready"),
-        QStringLiteral("%1 · %2 lanes · generation %3")
-            .arg(data_->preview->mode == QLatin1String("symbolic")
-                     ? QStringLiteral("Symbolic Preview")
-                     : QStringLiteral("Waveform Preview"))
+        QStringLiteral("Waveform Preview · %1 lanes · generation %2")
             .arg(data_->preview->lanes.size())
             .arg(data_->lastGeneration));
     updateScrollBars();
@@ -919,16 +905,12 @@ void WaveformView::paintEvent(QPaintEvent* event)
     painter.drawLine(0, data_->rulerHeight,
                      viewport()->width(), data_->rulerHeight);
 
-    const QString badge = data_->preview
-        ? (data_->preview->mode == QLatin1String("symbolic")
-               ? tr("SYMBOLIC PREVIEW") : tr("WAVEFORM PREVIEW"))
-        : tr("WAVEFORM VIEW");
+    const QString badge = data_->preview ? tr("WAVEFORM PREVIEW") : tr("WAVEFORM VIEW");
     painter.setFont(QFont(painter.font().family(), data_->compact ? 7 : 8,
                           QFont::DemiBold));
     const QRect badgeRect(8, 7, data_->nameWidth - 16,
                           data_->rulerHeight - 14);
-    painter.setPen(data_->preview && data_->preview->mode == QLatin1String("symbolic")
-                       ? theme.expected : theme.actual);
+    painter.setPen(theme.accent);
     painter.drawText(badgeRect, Qt::AlignLeft | Qt::AlignVCenter, badge);
 
     if (!data_->preview) {

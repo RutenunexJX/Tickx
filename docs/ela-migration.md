@@ -170,9 +170,6 @@ receipt accompany the ZIP. No shared-runtime installation is replaced.
 | Explicit save and successful exports | managed ElaMessageBar | non-blocking, no focus activation or animation, one replaceable notice per workspace; status and diagnostic details retained |
 | Appearance | View > Appearance: system/light/dark | persisted standalone preference; system updates; no host application palette/font/QSS mutation |
 
-`createDocks()` remains an uncalled legacy definition. Its generic constructors
-also use the adapters, but no Project/Inspector/Scenario docks were re-enabled.
-
 `QMainWindow`, native window frames, standard dialog shells, native file pickers,
 splitters, layout containers, semantic labels and standard-dialog internal labels
 remain Qt infrastructure. Ela's frameless

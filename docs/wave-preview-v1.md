@@ -17,7 +17,7 @@ wavewidgets_set_waveform_preview_v1(view, json, byteCount, error, errorCapacity)
 
 ## 所有权与模式
 
-视图绘制宿主提供的通道和区间。历史 `mode` 值 `symbolic` 与 `simulated` 均可回读，界面分别显示 Symbolic Preview 和 Waveform Preview。来源标识随原始载荷保留。
+视图绘制宿主提供的通道和区间。`mode` 固定为 `symbolic`，其他值会被拒绝，当前预览数据保留。
 
 ## 最小 payload
 

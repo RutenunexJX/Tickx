@@ -573,7 +573,7 @@ private slots:
         QCOMPARE(snapshot(first.get()), styled);
         QCOMPARE(snapshot(second.get()), styled);
 
-        // A simulated host write failure retains the component's committed snapshot for retry.
+        // A host write failure retains the component's committed snapshot for retry.
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         QSaveFile failed(directory.path() + "/missing/wave.json");

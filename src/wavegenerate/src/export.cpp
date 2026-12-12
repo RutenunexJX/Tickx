@@ -278,10 +278,7 @@ public:
             for (const auto* event : row->second) {
                 const QPoint point(xAt(event->tick), top + options_.laneHeight / 2);
                 if (drawRelations) eventPoints.emplace(event->id, point);
-                const QColor color = event->action == EventAction::Expect
-                    ? theme.warning
-                    : theme.accent;
-                painter.setBrush(color);
+                painter.setBrush(theme.accent);
                 painter.setPen(Qt::white);
                 painter.drawPolygon(QPolygon{
                     QPoint(point.x(), point.y() - 5),

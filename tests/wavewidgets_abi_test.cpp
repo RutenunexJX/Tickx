@@ -218,15 +218,14 @@ int main(int argc, char** argv)
                       QStringLiteral("8 MiB")),
               "oversized preview payloads are rejected before parsing");
 
-        auto savedPreview = replacement;
-        savedPreview.replace("\"generation\":8", "\"generation\":9");
-        savedPreview.replace("\"mode\":\"symbolic\"", "\"mode\":\"simulated\"");
-        check(wavewidgets_set_waveform_preview_v1(waveformView, savedPreview.constData(),
-                  static_cast<std::size_t>(savedPreview.size()), error.data(), error.size()) == 0
-                  && waveformView->previewGeneration() == 9
-                  && waveformView->previewMode() == QStringLiteral("simulated")
-                  && waveformView->accessibleDescription().contains(QStringLiteral("Waveform Preview")),
-              "Historical host payload renders as a static waveform preview");
+        auto invalidMode = replacement;
+        invalidMode.replace("\"generation\":8", "\"generation\":9");
+        invalidMode.replace("\"mode\":\"symbolic\"", "\"mode\":\"invalid\"");
+        check(wavewidgets_set_waveform_preview_v1(waveformView, invalidMode.constData(),
+                  static_cast<std::size_t>(invalidMode.size()), error.data(), error.size()) == 4
+                  && waveformView->previewGeneration() == 8
+                  && waveformView->previewMode() == QStringLiteral("symbolic"),
+              "An unsupported preview mode must not replace the current drawing");
 
         waveformView->resize(960, 720);
         waveformView->show();

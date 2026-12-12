@@ -34,9 +34,6 @@ struct WAVE_APPEARANCE_API WaveformTheme {
     QColor bus;
     QColor clock;
     QColor unknown;
-    QColor expected;
-    QColor actual;
-    QColor difference;
     QColor cursor;
     QColor selection;
     QColor focus;

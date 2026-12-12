@@ -99,42 +99,31 @@ endif()
 
 set(mixed "${OUTPUT}/mixed")
 file(MAKE_DIRECTORY "${mixed}")
-set(legacy "${mixed}/Request_acknowledge_tb.sv")
-file(WRITE "${legacy}" "old testbench")
+set(unrelated "${mixed}/Request_acknowledge.txt")
+file(WRITE "${unrelated}" "design notes")
 execute_process(
     COMMAND "${WAVE_CLI}" generate "${PROJECT}" "${mixed}"
     RESULT_VARIABLE mixed_result ERROR_VARIABLE mixed_error
 )
-if(NOT mixed_result EQUAL 4 OR NOT mixed_error MATCHES "--images-only"
-   OR EXISTS "${mixed}/Request_acknowledge.svg" OR EXISTS "${mixed}/Request_acknowledge.png")
-    message(FATAL_ERROR "A mixed output directory must require explicit image-only export: ${mixed_error}")
+if(NOT mixed_result EQUAL 0
+   OR NOT EXISTS "${mixed}/Request_acknowledge.svg" OR NOT EXISTS "${mixed}/Request_acknowledge.png")
+    message(FATAL_ERROR "Export to a nonempty directory failed: ${mixed_error}")
 endif()
 execute_process(
     COMMAND "${WAVE_CLI}" generate "${PROJECT}" "${mixed}" --images-only
     RESULT_VARIABLE images_result ERROR_VARIABLE images_error
 )
-file(READ "${legacy}" retained)
-if(NOT images_result EQUAL 0 OR NOT retained STREQUAL "old testbench"
+file(READ "${unrelated}" retained)
+if(NOT images_result EQUAL 0 OR NOT retained STREQUAL "design notes"
    OR NOT EXISTS "${mixed}/Request_acknowledge.svg" OR NOT EXISTS "${mixed}/Request_acknowledge.png")
     message(FATAL_ERROR "Image-only export failed to preserve the earlier output: ${images_error}")
 endif()
 
-execute_process(COMMAND "${WAVE_CLI}" compare "${PROJECT}" "${OUTPUT}/compare"
-    RESULT_VARIABLE retired_result)
-if(NOT retired_result EQUAL 2 OR EXISTS "${OUTPUT}/compare")
-    message(FATAL_ERROR "Removed comparison command was accepted")
-endif()
-foreach(command IN ITEMS run probe)
-    execute_process(COMMAND "${WAVE_CLI}" "${command}" RESULT_VARIABLE retired_result)
-    if(NOT retired_result EQUAL 2)
-        message(FATAL_ERROR "Unexpected exit code for the retired ${command} command")
-    endif()
-endforeach()
-foreach(command IN ITEMS import-module import-stimulus export-stimulus)
-    execute_process(COMMAND "${WAVE_CLI}" bridge "${command}" "${PROJECT}" "${OUTPUT}/retired.json"
-        RESULT_VARIABLE retired_result)
-    if(NOT retired_result EQUAL 2 OR EXISTS "${OUTPUT}/retired.json")
-        message(FATAL_ERROR "Unexpected output for the retired ${command} bridge operation")
+foreach(command IN ITEMS unknown-command "bridge;unknown-operation")
+    execute_process(COMMAND "${WAVE_CLI}" ${command} "${PROJECT}" "${OUTPUT}/invalid.json"
+        RESULT_VARIABLE invalid_result)
+    if(NOT invalid_result EQUAL 2 OR EXISTS "${OUTPUT}/invalid.json")
+        message(FATAL_ERROR "Unexpected output for unknown command ${command}")
     endif()
 endforeach()
 

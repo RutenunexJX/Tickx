@@ -19,7 +19,7 @@ file(REMOVE
 
 execute_process(
     COMMAND "${WAVE_CLI}" new "${OUTPUT}"
-            "--name=Intent stimulus"
+            "--name=Timing diagram"
             "--duration=40 ns"
             "--operations=${NEW_OPERATIONS}"
     RESULT_VARIABLE new_code

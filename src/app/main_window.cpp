@@ -9,7 +9,6 @@
 #include "wave/export.h"
 #include "wave/integration.h"
 #include "wave/project_io.h"
-#include "wave/validation.h"
 #include "wave_canvas.h"
 #include "waveform_theme.h"
 #include "quick_waveform.h"
@@ -31,7 +30,6 @@
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QDir>
-#include <QDockWidget>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileSystemWatcher>
@@ -41,7 +39,6 @@
 #include <QJsonDocument>
 #include <QHBoxLayout>
 #include <QFormLayout>
-#include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -50,8 +47,6 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QMouseEvent>
-#include <QInputDialog>
-#include <QItemSelectionModel>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRandomGenerator>
@@ -63,18 +58,12 @@
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSizePolicy>
-#include <QSplitter>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QStyle>
-#include <QTabWidget>
-#include <QTableWidget>
 #include <QToolBar>
 #include <QToolButton>
-#include <QTreeWidget>
-#include <QTreeWidgetItem>
-#include <QTreeWidgetItemIterator>
 #include <QTimer>
 #include <QUrl>
 #include <QUuid>
@@ -213,47 +202,6 @@ std::optional<std::string> promptNewGroupName(
 
     if (dialog.exec() != QDialog::Accepted) return std::nullopt;
     return name->text().trimmed().toStdString();
-}
-
-QString actionText(const EventAction action)
-{
-    const auto text = toString(action);
-    return QString::fromLatin1(text.data(), static_cast<qsizetype>(text.size()));
-}
-
-QString severityText(const Severity severity)
-{
-    const auto text = toString(severity);
-    return QString::fromLatin1(text.data(), static_cast<qsizetype>(text.size()));
-}
-
-
-std::optional<Tick> parseDelayText(
-    QString text,
-    const TimeBase& timeBase,
-    const ClockDomain* clock,
-    QString& error)
-{
-    text = text.trimmed().toLower();
-    const QRegularExpression cycleExpression(
-        QStringLiteral(R"(^(-?\d+)\s*cycles?$)"));
-    const auto match = cycleExpression.match(text);
-    if (match.hasMatch()) {
-        if (!clock) {
-            error = QObject::tr("A cycle delay requires a clock domain.");
-            return std::nullopt;
-        }
-        bool valid = false;
-        const auto cycles = match.captured(1).toLongLong(&valid);
-        if (!valid || cycles < 0
-            || (cycles > 0 && clock->period > std::numeric_limits<Tick>::max() / cycles)) {
-            error = QObject::tr("Cycle delay is outside the integer tick range.");
-            return std::nullopt;
-        }
-        return cycles * clock->period;
-    }
-    std::optional<std::int64_t> unusedCycle;
-    return parseTimeText(text, timeBase, nullptr, unusedCycle, error);
 }
 
 std::optional<Tick> parseRangeWidthText(
@@ -556,19 +504,6 @@ SnapshotOrigin snapshotOrigin(const QString& loadedPath)
 
 
 
-
-void selectLaneItem(QTreeWidget* tree, const QString& laneId)
-{
-    if (!tree || laneId.isEmpty()) return;
-    QSignalBlocker blocker(tree);
-    for (QTreeWidgetItemIterator iterator(tree); *iterator; ++iterator) {
-        if ((*iterator)->data(0, Qt::UserRole).toString() == laneId) {
-            tree->setCurrentItem(*iterator);
-            tree->scrollToItem(*iterator);
-            return;
-        }
-    }
-}
 
 } // namespace
 
@@ -1450,12 +1385,6 @@ MainWindow::MainWindow(Project project, QString projectFile, QWidget* parent,
     connect(canvas_, &WaveCanvas::selectionChanged, this, &MainWindow::updateSelection);
     connect(canvas_, &WaveCanvas::modelEdited, this, &MainWindow::markEdited);
     connect(canvas_, &WaveCanvas::commandAvailabilityChanged, this, &MainWindow::updateCommandActions);
-    connect(canvas_, &WaveCanvas::eventSelected, this, &MainWindow::selectEventRow);
-    connect(
-        canvas_,
-        &WaveCanvas::relationSelected,
-        this,
-        &MainWindow::selectRelationRow);
     connect(canvas_, &WaveCanvas::edgeNavigationFeedback, this, [this](const QString& message) {
         ui::notify(this, ui::Notice::Information, tr("Signal navigation"), message, 4000);
     });
@@ -3056,8 +2985,6 @@ void MainWindow::showHiddenLane(const QString& laneId)
     canvas_->refreshModel();
     markEdited();
     canvas_->revealLane(laneId);
-    selectLaneItem(signalTree_, laneId);
-    selectLaneItem(groupTree_, laneId);
     const auto remaining = static_cast<std::size_t>(std::count_if(
         scenario->lanes.begin(),
         scenario->lanes.end(),
@@ -3301,8 +3228,6 @@ void MainWindow::addGroup()
     canvas_->revealLocation(
         QString::fromStdString(group.id),
         canvas_->cursorTick());
-    selectLaneItem(signalTree_, QString::fromStdString(group.id));
-    selectLaneItem(groupTree_, QString::fromStdString(group.id));
     statusBar()->showMessage(
         tr("Created empty group %1 · drag signals onto its header or use Move to group · Ctrl+Z to undo")
             .arg(QString::fromStdString(group.name)),
@@ -3407,8 +3332,6 @@ void MainWindow::duplicateLaneById(const QString& laneId)
     markEdited();
     const auto duplicateId = QString::fromStdString(duplicate.id);
     canvas_->revealLocation(duplicateId, canvas_->cursorTick());
-    selectLaneItem(signalTree_, duplicateId);
-    selectLaneItem(groupTree_, duplicateId);
     auto result = tr("Duplicated %1 as %2 below the source · waveform and properties copied")
                       .arg(sourceName, QString::fromStdString(duplicate.name));
     if (duplicateClock) result.append(tr(" · independent clock settings"));
@@ -3539,8 +3462,6 @@ void MainWindow::duplicateLanesById(const QStringList& laneIds)
     canvas_->finishCommandSelectionTransition(
         commandStack_.stateId());
     markEdited();
-    selectLaneItem(signalTree_, activeDuplicateId);
-    selectLaneItem(groupTree_, activeDuplicateId);
     updateLaneOrderActions();
 
     auto result = tr("Duplicated %1 selected signals as one block below the last source · waveforms, properties, and Group memberships copied")
@@ -3638,26 +3559,7 @@ void MainWindow::completeLaneRename(const QString& laneId, const QString& reques
 
 QString MainWindow::selectedLaneIdForEditing() const
 {
-    const auto itemLaneId = [](const QTreeWidgetItem* item) {
-        return item ? item->data(0, Qt::UserRole).toString() : QString{};
-    };
-    if (groupTree_ && groupTree_->hasFocus()) {
-        const auto laneId = itemLaneId(groupTree_->currentItem());
-        if (!laneId.isEmpty()) return laneId;
-    }
-    if (signalTree_ && signalTree_->hasFocus()) {
-        const auto laneId = itemLaneId(signalTree_->currentItem());
-        if (!laneId.isEmpty()) return laneId;
-    }
-    if (canvas_) {
-        const auto laneId = canvas_->selectedLaneId();
-        if (!laneId.isEmpty()) return laneId;
-    }
-    if (signalTree_) {
-        const auto laneId = itemLaneId(signalTree_->currentItem());
-        if (!laneId.isEmpty()) return laneId;
-    }
-    return groupTree_ ? itemLaneId(groupTree_->currentItem()) : QString{};
+    return canvas_ ? canvas_->selectedLaneId() : QString{};
 }
 
 void MainWindow::removeSelectedLane()
@@ -4256,8 +4158,6 @@ void MainWindow::setLanesGroupById(
     } else {
         canvas_->revealLocation(activeLaneId, canvas_->cursorTick());
     }
-    selectLaneItem(signalTree_, activeLaneId);
-    selectLaneItem(groupTree_, activeLaneId);
     if (orderedIds.size() > 1) {
         statusBar()->showMessage(
             targetGroup
@@ -4401,8 +4301,6 @@ void MainWindow::createGroupWithLanes(const QStringList& laneIds)
     } else {
         canvas_->revealLocation(activeLaneId, canvas_->cursorTick());
     }
-    selectLaneItem(signalTree_, activeLaneId);
-    selectLaneItem(groupTree_, QString::fromStdString(group.id));
     if (orderedIds.size() > 1) {
         auto message = tr("Created group %1 with %2 selected signals")
                            .arg(QString::fromStdString(group.name))
@@ -4665,8 +4563,6 @@ void MainWindow::moveSelectedLaneBy(const int offset)
         canvas_->finishCommandSelectionTransition(
             commandStack_.stateId());
         markEdited();
-        selectLaneItem(signalTree_, activeLaneId);
-        selectLaneItem(groupTree_, activeLaneId);
         updateLaneOrderActions();
         statusBar()->showMessage(
             offset < 0
@@ -4713,8 +4609,6 @@ void MainWindow::moveSelectedLaneBy(const int offset)
     canvas_->refreshModel();
     markEdited();
     canvas_->revealLocation(laneId, tick);
-    selectLaneItem(signalTree_, laneId);
-    selectLaneItem(groupTree_, laneId);
     updateLaneOrderActions();
     statusBar()->showMessage(
         tr("Moved %1: position %2 -> %3. Ctrl+Z to undo.")
@@ -4886,14 +4780,6 @@ void MainWindow::updateLaneOrderActions()
     }
 }
 
-void MainWindow::editSelectedClock()
-{
-    const auto* item = clockTree_ ? clockTree_->currentItem() : nullptr;
-    if (!item) return;
-    const auto clockId = item->data(0, Qt::UserRole).toString().toStdString();
-    editClockById(clockId);
-}
-
 void MainWindow::editClockById(const std::string& clockId)
 {
     if (!commitPendingEdits()) return;
@@ -5004,375 +4890,6 @@ void MainWindow::editClockById(const std::string& clockId)
     }
     canvas_->refreshModel();
     markEdited();
-}
-
-void MainWindow::addEvent()
-{
-    if (!commitPendingEdits()) return;
-    auto* scenario = activeScenario();
-    if (!scenario) return;
-    auto* lane = findLane(*scenario, canvas_->selectedLaneId().toStdString());
-    if (!lane || lane->kind == LaneKind::Clock || lane->kind == LaneKind::Group) {
-        const auto iterator = std::find_if(
-            scenario->lanes.begin(),
-            scenario->lanes.end(),
-            [](const Lane& candidate) {
-                return candidate.kind != LaneKind::Clock
-                    && candidate.kind != LaneKind::Group;
-            });
-        if (iterator == scenario->lanes.end()) return;
-        lane = &*iterator;
-    }
-
-    auto value = std::string{"0"};
-    const auto covering = std::find_if(
-        lane->segments.begin(),
-        lane->segments.end(),
-        [tick = canvas_->cursorTick()](const Segment& segment) {
-            return segment.start <= tick && tick < segment.end;
-        });
-    if (lane->kind == LaneKind::Bit) {
-        value = covering != lane->segments.end() && covering->value == "0" ? "1" : "0";
-    } else {
-        bool accepted = false;
-        const auto entered = ui::InputDialog::getText(
-            this,
-            tr("Add event"),
-            tr("Value for %1:").arg(QString::fromStdString(lane->name)),
-            QLineEdit::Normal,
-            covering == lane->segments.end()
-                ? QStringLiteral("0")
-                : QString::fromStdString(covering->value),
-            &accepted);
-        if (!accepted) return;
-        value = entered.toStdString();
-    }
-
-    Event event;
-    event.id = makeStableId("event");
-    event.laneId = lane->id;
-    event.tick = canvas_->cursorTick();
-    event.action = EventAction::Drive;
-    event.value = std::move(value);
-    event.clockDomainId = lane->clockDomainId;
-    event.description = "Scenario step";
-    try {
-        commandStack_.execute(std::make_unique<AddEventCommand>(*scenario, event));
-    } catch (const std::exception& exception) {
-        ui::MessageBox::warning(this, tr("Cannot add event"), QString::fromUtf8(exception.what()));
-        return;
-    }
-    canvas_->refreshModel();
-    markEdited();
-}
-
-void MainWindow::removeSelectedEvent()
-{
-    if (!commitPendingEdits()) return;
-    auto* scenario = activeScenario();
-    const auto row = eventTable_->currentRow();
-    if (!scenario || row < 0 || !eventTable_->item(row, 0)) return;
-    const auto eventId = eventTable_->item(row, 0)->data(Qt::UserRole).toString();
-    if (eventId.isEmpty()) return;
-    try {
-        commandStack_.execute(std::make_unique<RemoveEventCommand>(
-            *scenario,
-            eventId.toStdString()));
-    } catch (const std::exception& exception) {
-        ui::MessageBox::warning(this, tr("Cannot remove event"), QString::fromUtf8(exception.what()));
-        return;
-    }
-    canvas_->refreshModel();
-    markEdited();
-}
-
-void MainWindow::eventCellChanged(const int row, const int column)
-{
-    if (populatingTables_) return;
-    auto* scenario = activeScenario();
-    if (!scenario || row < 0 || !eventTable_->item(row, 0)) return;
-    const auto eventId = eventTable_->item(row, 0)->data(Qt::UserRole).toString().toStdString();
-    const auto* original = findEvent(*scenario, eventId);
-    if (!original) {
-        populateBottomTables();
-        return;
-    }
-    auto replacement = *original;
-    const auto text = eventTable_->item(row, column)
-        ? eventTable_->item(row, column)->text().trimmed()
-        : QString{};
-    QString error;
-
-    switch (column) {
-    case 0: {
-        const auto* lane = findLane(*scenario, replacement.laneId);
-        const auto* clock = !replacement.clockDomainId.empty()
-            ? findClock(project_, replacement.clockDomainId)
-            : lane ? findClock(project_, lane->clockDomainId) : nullptr;
-        const auto tick = parseTimeText(
-            text,
-            project_.timeBase,
-            clock,
-            replacement.cycle,
-            error);
-        if (tick) replacement.tick = *tick;
-        break;
-    }
-    case 1: {
-        auto normalized = text.toLower();
-        normalized.replace(QLatin1Char(' '), QLatin1Char('-'));
-        const auto action = eventActionFromString(normalized.toStdString());
-        if (!action) error = tr("Unknown event action.");
-        else replacement.action = *action;
-        break;
-    }
-    case 2: {
-        const auto iterator = std::find_if(
-            scenario->lanes.begin(),
-            scenario->lanes.end(),
-            [&text](const Lane& lane) {
-                return QString::fromStdString(lane.id) == text
-                    || QString::fromStdString(lane.name) == text;
-            });
-        if (iterator == scenario->lanes.end()) error = tr("Unknown target lane.");
-        else replacement.laneId = iterator->id;
-        break;
-    }
-    case 3:
-        replacement.value = text.toStdString();
-        break;
-    case 4:
-        replacement.expectedResult = text.toStdString();
-        break;
-    case 5: {
-        if (text.isEmpty()) {
-            replacement.clockDomainId.clear();
-            replacement.cycle.reset();
-            break;
-        }
-        const auto iterator = std::find_if(
-            project_.clockDomains.begin(),
-            project_.clockDomains.end(),
-            [&text](const ClockDomain& clock) {
-                return QString::fromStdString(clock.id) == text
-                    || QString::fromStdString(clock.name) == text;
-            });
-        if (iterator == project_.clockDomains.end()) error = tr("Unknown clock domain.");
-        else replacement.clockDomainId = iterator->id;
-        break;
-    }
-    case 6:
-        replacement.description = text.toStdString();
-        break;
-    default:
-        return;
-    }
-
-    if (!error.isEmpty()) {
-        ui::MessageBox::warning(this, tr("Invalid event edit"), error);
-        populateBottomTables();
-        return;
-    }
-    try {
-        commandStack_.execute(std::make_unique<ChangeEventCommand>(
-            *scenario,
-            eventId,
-            std::move(replacement)));
-    } catch (const std::exception& exception) {
-        ui::MessageBox::warning(this, tr("Invalid event edit"), QString::fromUtf8(exception.what()));
-        populateBottomTables();
-        return;
-    }
-    canvas_->refreshModel();
-    markEdited();
-    selectEventRow(QString::fromStdString(eventId));
-}
-
-void MainWindow::revealSelectedEvent()
-{
-    const auto row = eventTable_->currentRow();
-    const auto* scenario = activeScenario();
-    if (!scenario || row < 0 || !eventTable_->item(row, 0)) return;
-    const auto id = eventTable_->item(row, 0)->data(Qt::UserRole).toString().toStdString();
-    const auto* event = findEvent(*scenario, id);
-    if (event && !event->laneId.empty()) {
-        canvas_->revealLocation(QString::fromStdString(event->laneId), event->tick);
-    }
-}
-
-void MainWindow::selectEventRow(const QString& eventId)
-{
-    if (!eventTable_) return;
-    for (int row = 0; row < eventTable_->rowCount(); ++row) {
-        const auto* item = eventTable_->item(row, 0);
-        if (item && item->data(Qt::UserRole).toString() == eventId) {
-            eventTable_->selectRow(row);
-            eventTable_->scrollToItem(item);
-            return;
-        }
-    }
-}
-
-void MainWindow::selectRelationRow(const QString& relationId)
-{
-    if (!relationTable_) return;
-    populateRelationTable();
-    if (relationId.isEmpty()) return;
-    for (int row = 0; row < relationTable_->rowCount(); ++row) {
-        const auto* item = relationTable_->item(row, 0);
-        if (item
-            && item->data(Qt::UserRole + 2).toString() == relationId) {
-            relationTable_->selectRow(row);
-            relationTable_->scrollToItem(item);
-            return;
-        }
-    }
-}
-
-void MainWindow::revealValidationIssue(const int row, const int column)
-{
-    Q_UNUSED(column)
-    if (!validationTable_ || row < 0 || !validationTable_->item(row, 0)) return;
-    const auto* item = validationTable_->item(row, 0);
-    const auto laneId = item->data(Qt::UserRole).toString();
-    const auto tick = item->data(Qt::UserRole + 1).toLongLong();
-    if (!laneId.isEmpty()) canvas_->revealLocation(laneId, tick);
-}
-
-void MainWindow::relationCellChanged(const int row, const int column)
-{
-    if (populatingTables_ || row < 0 || !relationTable_->item(row, 0)) return;
-    auto* scenario = activeScenario();
-    if (!scenario) return;
-    const auto relationId = relationTable_->item(row, 0)
-                                ->data(Qt::UserRole + 2)
-                                .toString()
-                                .toStdString();
-    const auto* original = findRelation(*scenario, relationId);
-    if (!original) {
-        populateRelationTable();
-        return;
-    }
-    if (column < 2) {
-        populateRelationTable();
-        return;
-    }
-
-    auto replacement = *original;
-    const auto text = relationTable_->item(row, column)
-        ? relationTable_->item(row, column)->text().trimmed()
-        : QString{};
-    QString error;
-    const auto* relationClock = replacement.clockDomainId.empty()
-        ? nullptr
-        : findClock(project_, replacement.clockDomainId);
-    switch (column) {
-    case 2: {
-        const auto delay = parseDelayText(text, project_.timeBase, relationClock, error);
-        if (delay) replacement.minimumDelay = *delay;
-        break;
-    }
-    case 3: {
-        const auto delay = parseDelayText(text, project_.timeBase, relationClock, error);
-        if (delay) replacement.maximumDelay = *delay;
-        break;
-    }
-    case 4: {
-        if (text.isEmpty()) {
-            replacement.clockDomainId.clear();
-            break;
-        }
-        const auto iterator = std::find_if(
-            project_.clockDomains.begin(),
-            project_.clockDomains.end(),
-            [&text](const ClockDomain& clock) {
-                return QString::fromStdString(clock.id) == text
-                    || QString::fromStdString(clock.name) == text;
-            });
-        if (iterator == project_.clockDomains.end()) error = tr("Unknown clock domain.");
-        else replacement.clockDomainId = iterator->id;
-        break;
-    }
-    case 5:
-        replacement.condition = text.toStdString();
-        break;
-    case 6: {
-        const auto severity = severityFromString(text.toLower().toStdString());
-        if (!severity) error = tr("Severity must be information, warning, or error.");
-        else replacement.severity = *severity;
-        break;
-    }
-    case 7:
-        replacement.description = text.toStdString();
-        break;
-    default:
-        return;
-    }
-    if (!error.isEmpty()) {
-        ui::MessageBox::warning(this, tr("Invalid relation edit"), error);
-        populateRelationTable();
-        return;
-    }
-    try {
-        commandStack_.execute(std::make_unique<ChangeRelationCommand>(
-            *scenario,
-            relationId,
-            std::move(replacement)));
-    } catch (const std::exception& exception) {
-        ui::MessageBox::warning(this, tr("Invalid relation edit"), QString::fromUtf8(exception.what()));
-        populateRelationTable();
-        return;
-    }
-    canvas_->refreshModel();
-    markEdited();
-}
-
-void MainWindow::removeSelectedRelation()
-{
-    if (!commitPendingEdits()) return;
-    auto* scenario = activeScenario();
-    if (!scenario || !relationTable_ || !relationTable_->selectionModel()) {
-        return;
-    }
-    std::vector<std::string> relationIds;
-    const auto selectedRows = relationTable_->selectionModel()->selectedRows(0);
-    relationIds.reserve(static_cast<std::size_t>(selectedRows.size()));
-    for (const auto& selectedRow : selectedRows) {
-        const auto* item = relationTable_->item(selectedRow.row(), 0);
-        if (!item) continue;
-        const auto relationId = item->data(Qt::UserRole + 2)
-                                    .toString()
-                                    .toStdString();
-        if (!relationId.empty()) relationIds.push_back(relationId);
-    }
-    std::sort(relationIds.begin(), relationIds.end());
-    relationIds.erase(
-        std::unique(relationIds.begin(), relationIds.end()),
-        relationIds.end());
-    if (relationIds.empty()) return;
-    try {
-        if (relationIds.size() == 1) {
-            commandStack_.execute(std::make_unique<RemoveRelationCommand>(
-                *scenario,
-                relationIds.front()));
-        } else {
-            commandStack_.execute(std::make_unique<RemoveRelationsCommand>(
-                *scenario,
-                relationIds));
-        }
-    } catch (const std::exception& exception) {
-        ui::MessageBox::warning(this, tr("Cannot remove relation"), QString::fromUtf8(exception.what()));
-        return;
-    }
-    canvas_->refreshModel();
-    populateRelationTable();
-    markEdited();
-    statusBar()->showMessage(
-        relationIds.size() == 1
-            ? tr("Removed relation · Ctrl+Z to undo")
-            : tr("Removed %1 relations as one edit · Ctrl+Z to undo")
-                  .arg(static_cast<qulonglong>(relationIds.size())),
-        5'000);
 }
 
 void MainWindow::exportArtifacts()
@@ -7190,440 +6707,6 @@ void MainWindow::createToolBars()
                     ? tr("Fit the selected time range and keep it editable")
                     : tr("Fit the complete scenario"));
         });
-}
-void MainWindow::createDocks()
-{
-    auto* navigatorTabs = ui::tabs();
-    signalTree_ = ui::tree();
-    signalTree_->setHeaderLabels({tr("Signal"), tr("Type")});
-    signalTree_->setRootIsDecorated(false);
-    signalTree_->setAlternatingRowColors(true);
-    connect(
-        signalTree_,
-        &QTreeWidget::itemClicked,
-        this,
-        [this](QTreeWidgetItem* item, int) {
-            const auto laneId = item ? item->data(0, Qt::UserRole).toString() : QString{};
-            if (!laneId.isEmpty()) canvas_->revealLocation(laneId, canvas_->cursorTick());
-        });
-    clockTree_ = ui::tree();
-    clockTree_->setHeaderLabels({tr("Clock"), tr("Period")});
-    clockTree_->setRootIsDecorated(false);
-    connect(
-        clockTree_,
-        &QTreeWidget::itemDoubleClicked,
-        this,
-        [this](QTreeWidgetItem*, int) { editSelectedClock(); });
-    groupTree_ = ui::tree();
-    groupTree_->setHeaderLabels({tr("Group / signal"), tr("Type")});
-    groupTree_->setRootIsDecorated(true);
-    groupTree_->setAlternatingRowColors(true);
-    connect(
-        groupTree_,
-        &QTreeWidget::itemClicked,
-        this,
-        [this](QTreeWidgetItem* item, int) {
-            const auto laneId = item ? item->data(0, Qt::UserRole).toString() : QString{};
-            if (!laneId.isEmpty()) canvas_->revealLocation(laneId, canvas_->cursorTick());
-        });
-    navigatorTabs->addTab(signalTree_, tr("Signals"));
-    navigatorTabs->addTab(clockTree_, tr("Clocks"));
-    navigatorTabs->addTab(groupTree_, tr("Groups"));
-    resourceTree_ = ui::tree();
-    resourceTree_->setHeaderLabels({tr("Linked resource"), tr("Status")});
-    resourceTree_->setRootIsDecorated(false);
-    resourceTree_->setAlternatingRowColors(true);
-    connect(resourceTree_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int) {
-        if (!item) return;
-        const auto path = item->data(0, Qt::UserRole).toString();
-        if (!path.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(path));
-    });
-    navigatorTabs->addTab(resourceTree_, tr("Resources"));
-    auto* leftDock = new QDockWidget(tr("Project"), this);
-    leftDock->setObjectName(QStringLiteral("ProjectDock"));
-    leftDock->setWidget(navigatorTabs);
-    leftDock->setMinimumWidth(220);
-    addDockWidget(Qt::LeftDockWidgetArea, leftDock);
-
-    inspectorTree_ = ui::tree();
-    inspectorTree_->setHeaderLabels({tr("Property"), tr("Value")});
-    inspectorTree_->setRootIsDecorated(false);
-    inspectorTree_->setAlternatingRowColors(true);
-    auto* rightDock = new QDockWidget(tr("Inspector"), this);
-    rightDock->setObjectName(QStringLiteral("InspectorDock"));
-    rightDock->setWidget(inspectorTree_);
-    rightDock->setMinimumWidth(260);
-    addDockWidget(Qt::RightDockWidgetArea, rightDock);
-
-    bottomTabs_ = ui::tabs();
-    auto* bottomTabs = bottomTabs_;
-    eventTable_ = ui::table();
-    eventTable_->setColumnCount(7);
-    eventTable_->setHorizontalHeaderLabels({
-        tr("Time / cycle"),
-        tr("Action"),
-        tr("Target"),
-        tr("Value"),
-        tr("Expected result"),
-        tr("Clock domain"),
-        tr("Description"),
-    });
-    eventTable_->horizontalHeader()->setStretchLastSection(true);
-    eventTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    eventTable_->setSortingEnabled(true);
-    connect(eventTable_, &QTableWidget::cellChanged, this, &MainWindow::eventCellChanged);
-    connect(eventTable_, &QTableWidget::cellDoubleClicked, this, [this](int, int) {
-        revealSelectedEvent();
-    });
-    auto* eventPanel = new QWidget;
-    auto* eventLayout = new QVBoxLayout(eventPanel);
-    eventLayout->setContentsMargins(0, 0, 0, 0);
-    eventLayout->setSpacing(0);
-    auto* eventBar = ui::toolBar();
-    eventBar->setIconSize(QSize(16, 16));
-    eventBar->addAction(
-        ui::icon(ui::Icon::Add, this),
-        tr("Add event"),
-        this,
-        &MainWindow::addEvent);
-    eventBar->addAction(
-        ui::icon(ui::Icon::Remove, this),
-        tr("Remove event"),
-        this,
-        &MainWindow::removeSelectedEvent);
-    auto* eventFilter = ui::lineEdit();
-    eventFilter->setClearButtonEnabled(true);
-    eventFilter->setPlaceholderText(tr("Filter events"));
-    eventFilter->setMaximumWidth(240);
-    eventBar->addSeparator();
-    eventBar->addWidget(eventFilter);
-    connect(eventFilter, &QLineEdit::textChanged, this, [this](const QString& filter) {
-        for (int row = 0; row < eventTable_->rowCount(); ++row) {
-            bool matches = filter.isEmpty();
-            for (int column = 0; !matches && column < eventTable_->columnCount(); ++column) {
-                const auto* item = eventTable_->item(row, column);
-                matches = item && item->text().contains(filter, Qt::CaseInsensitive);
-            }
-            eventTable_->setRowHidden(row, !matches);
-        }
-    });
-    eventLayout->addWidget(eventBar);
-    eventLayout->addWidget(eventTable_);
-    bottomTabs->addTab(eventPanel, tr("Events"));
-
-    relationTable_ = ui::table();
-    relationTable_->setObjectName(QStringLiteral("RelationTable"));
-    relationTable_->setColumnCount(8);
-    relationTable_->setHorizontalHeaderLabels({
-        tr("Source"),
-        tr("Target"),
-        tr("Min delay"),
-        tr("Max delay"),
-        tr("Clock domain"),
-        tr("Condition"),
-        tr("Severity"),
-        tr("Description"),
-    });
-    relationTable_->horizontalHeader()->setStretchLastSection(true);
-    relationTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    relationTable_->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    connect(
-        relationTable_,
-        &QTableWidget::cellChanged,
-        this,
-        &MainWindow::relationCellChanged);
-    connect(relationTable_, &QTableWidget::cellDoubleClicked, this, [this](const int row, int) {
-        const auto* item = relationTable_->item(row, 0);
-        if (!item) return;
-        const auto laneId = item->data(Qt::UserRole).toString();
-        const auto tick = item->data(Qt::UserRole + 1).toLongLong();
-        if (!laneId.isEmpty()) canvas_->revealLocation(laneId, tick);
-    });
-    auto* relationPanel = new QWidget;
-    auto* relationLayout = new QVBoxLayout(relationPanel);
-    relationLayout->setContentsMargins(0, 0, 0, 0);
-    relationLayout->setSpacing(0);
-    auto* relationBar = ui::toolBar();
-    relationBar->setIconSize(QSize(16, 16));
-    relationBar->addAction(
-        ui::icon(ui::Icon::Remove, this),
-        tr("Remove relation"),
-        this,
-        &MainWindow::removeSelectedRelation);
-    relationLayout->addWidget(relationBar);
-    relationLayout->addWidget(relationTable_);
-    bottomTabs->addTab(relationPanel, tr("Relations"));
-
-    validationTable_ = ui::table();
-    validationTable_->setColumnCount(4);
-    validationTable_->setHorizontalHeaderLabels({
-        tr("Severity"),
-        tr("Result"),
-        tr("Message"),
-        tr("Location"),
-    });
-    validationTable_->horizontalHeader()->setStretchLastSection(false);
-    validationTable_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
-    validationTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    validationTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    connect(
-        validationTable_,
-        &QTableWidget::cellDoubleClicked,
-        this,
-        &MainWindow::revealValidationIssue);
-    bottomTabs->addTab(validationTable_, tr("Validation"));
-    auto* bottomDock = new QDockWidget(tr("Scenario"), this);
-    bottomDock->setObjectName(QStringLiteral("ScenarioDock"));
-    bottomDock->setWidget(bottomTabs);
-    bottomDock->setMinimumHeight(190);
-    addDockWidget(Qt::BottomDockWidgetArea, bottomDock);
-}
-
-void MainWindow::populateSignalTree()
-{
-    signalTree_->clear();
-    const auto* scenario = activeScenario();
-    if (scenario) {
-        for (const auto& lane : scenario->lanes) {
-            auto* item = new QTreeWidgetItem({
-                QString::fromStdString(lane.name),
-                laneKindText(lane.kind),
-            });
-            item->setData(0, Qt::UserRole, QString::fromStdString(lane.id));
-            item->setForeground(0, QColor(QString::fromStdString(lane.color)));
-            signalTree_->addTopLevelItem(item);
-        }
-    }
-    signalTree_->resizeColumnToContents(0);
-    populateGroupTree();
-}
-
-void MainWindow::populateClockTree()
-{
-    clockTree_->clear();
-    for (const auto& clock : project_.clockDomains) {
-        auto* item = new QTreeWidgetItem({
-            QString::fromStdString(clock.name),
-            QString::fromStdString(formatTick(clock.period, project_.timeBase)),
-        });
-        item->setData(0, Qt::UserRole, QString::fromStdString(clock.id));
-        item->setToolTip(
-            0,
-            tr("Double-click to edit period, phase, duty cycle, active edge and reset condition"));
-        clockTree_->addTopLevelItem(item);
-    }
-    clockTree_->resizeColumnToContents(0);
-}
-
-void MainWindow::populateGroupTree()
-{
-    if (!groupTree_) return;
-    groupTree_->clear();
-    const auto* scenario = activeScenario();
-    if (!scenario) return;
-
-    std::map<std::string, QTreeWidgetItem*> groups;
-    for (const auto& lane : scenario->lanes) {
-        if (lane.kind != LaneKind::Group) continue;
-        auto* item = new QTreeWidgetItem({
-            QString::fromStdString(lane.name),
-            tr("group"),
-        });
-        item->setData(0, Qt::UserRole, QString::fromStdString(lane.id));
-        groupTree_->addTopLevelItem(item);
-        groups.emplace(lane.id, item);
-    }
-    for (const auto& lane : scenario->lanes) {
-        if (lane.kind == LaneKind::Group || lane.groupId.empty()) continue;
-        auto iterator = groups.find(lane.groupId);
-        if (iterator == groups.end()) {
-            auto* unresolved = new QTreeWidgetItem({
-                QString::fromStdString(lane.groupId),
-                tr("unresolved group"),
-            });
-            unresolved->setForeground(1, QColor(198, 40, 40));
-            groupTree_->addTopLevelItem(unresolved);
-            iterator = groups.emplace(lane.groupId, unresolved).first;
-        }
-        auto* child = new QTreeWidgetItem({
-            QString::fromStdString(lane.name),
-            laneKindText(lane.kind),
-        });
-        child->setData(0, Qt::UserRole, QString::fromStdString(lane.id));
-        child->setForeground(0, QColor(QString::fromStdString(lane.color)));
-        iterator->second->addChild(child);
-    }
-    groupTree_->expandAll();
-    groupTree_->resizeColumnToContents(0);
-}
-
-void MainWindow::populateLinkedResources()
-{
-    if (!resourceTree_) return;
-    resourceTree_->clear();
-    const auto projectDirectory = projectFile_.isEmpty()
-        ? QDir::current()
-        : QFileInfo(projectFile_).absoluteDir();
-    for (const auto& resource : project_.linkedResources) {
-        const auto label = resource.summary.empty()
-            ? QString::fromStdString(resource.stableId)
-            : QString::fromStdString(resource.summary);
-        QString status = tr("ID reference");
-        QString resolvedPath;
-        if (!resource.path.empty()) {
-            const auto storedPath = QString::fromUtf8(resource.path);
-            resolvedPath = QFileInfo(storedPath).isAbsolute()
-                ? QDir::cleanPath(storedPath)
-                : projectDirectory.absoluteFilePath(storedPath);
-            status = QFileInfo::exists(resolvedPath) ? tr("Resolved") : tr("Unresolved");
-        }
-        auto* item = new QTreeWidgetItem({label, status});
-        item->setData(
-            0,
-            Qt::UserRole,
-            status == tr("Resolved") ? resolvedPath : QString{});
-        item->setToolTip(
-            0,
-            tr("Kind: %1\nStable ID: %2\nHash: %3\nPath: %4")
-                .arg(
-                    QString::fromStdString(resource.kind),
-                    QString::fromStdString(resource.stableId),
-                    QString::fromStdString(resource.contentHash),
-                    QString::fromUtf8(resource.path)));
-        if (status == tr("Unresolved")) item->setForeground(1, QColor(198, 40, 40));
-        resourceTree_->addTopLevelItem(item);
-    }
-    resourceTree_->resizeColumnToContents(0);
-}
-
-void MainWindow::populateBottomTables()
-{
-    populatingTables_ = true;
-    const QSignalBlocker eventBlocker(eventTable_);
-    const auto sortingEnabled = eventTable_->isSortingEnabled();
-    eventTable_->setSortingEnabled(false);
-    eventTable_->setRowCount(0);
-    const auto* scenario = activeScenario();
-    if (!scenario) {
-        eventTable_->setSortingEnabled(sortingEnabled);
-        populatingTables_ = false;
-        populateRelationTable();
-        populateValidationTable();
-        return;
-    }
-    eventTable_->setRowCount(static_cast<int>(scenario->events.size()));
-    for (int row = 0; row < eventTable_->rowCount(); ++row) {
-        const auto& event = scenario->events.at(static_cast<std::size_t>(row));
-        const auto* lane = findLane(*scenario, event.laneId);
-        const std::array<QString, 7> values{{
-            event.cycle
-                ? tr("cycle %1").arg(*event.cycle)
-                : QString::fromStdString(formatTick(event.tick, project_.timeBase)),
-            actionText(event.action),
-            lane ? QString::fromStdString(lane->name) : QString::fromStdString(event.laneId),
-            QString::fromStdString(event.value),
-            QString::fromStdString(event.expectedResult),
-            QString::fromStdString(event.clockDomainId),
-            QString::fromStdString(event.description),
-        }};
-        for (int column = 0; column < static_cast<int>(values.size()); ++column) {
-            auto* item = new QTableWidgetItem(values.at(column));
-            if (column == 0) {
-                item->setData(Qt::UserRole, QString::fromStdString(event.id));
-                item->setData(Qt::UserRole + 1, event.tick);
-            }
-            eventTable_->setItem(row, column, item);
-        }
-    }
-    eventTable_->setSortingEnabled(sortingEnabled);
-    populatingTables_ = false;
-    populateRelationTable();
-    populateValidationTable();
-}
-
-void MainWindow::populateRelationTable()
-{
-    const QSignalBlocker blocker(relationTable_);
-    relationTable_->setRowCount(0);
-    const auto* scenario = activeScenario();
-    if (!scenario) return;
-    relationTable_->setRowCount(static_cast<int>(scenario->relations.size()));
-    for (int row = 0; row < relationTable_->rowCount(); ++row) {
-        const auto& relation = scenario->relations.at(static_cast<std::size_t>(row));
-        const auto* source = findEvent(*scenario, relation.sourceEventId);
-        const auto* target = findEvent(*scenario, relation.targetEventId);
-        const auto* sourceLane = source ? findLane(*scenario, source->laneId) : nullptr;
-        const auto* targetLane = target ? findLane(*scenario, target->laneId) : nullptr;
-        const auto describeEvent = [this](const Event* event, const Lane* lane, const std::string& fallback) {
-            if (!event) return QString::fromStdString(fallback);
-            return tr("%1 @ %2")
-                .arg(lane ? QString::fromStdString(lane->name) : QString::fromStdString(event->laneId))
-                .arg(QString::fromStdString(formatTick(event->tick, project_.timeBase)));
-        };
-        const std::array<QString, 8> values{{
-            describeEvent(source, sourceLane, relation.sourceEventId),
-            describeEvent(target, targetLane, relation.targetEventId),
-            QString::fromStdString(formatTick(relation.minimumDelay, project_.timeBase)),
-            QString::fromStdString(formatTick(relation.maximumDelay, project_.timeBase)),
-            QString::fromStdString(relation.clockDomainId),
-            QString::fromStdString(relation.condition),
-            severityText(relation.severity),
-            QString::fromStdString(relation.description),
-        }};
-        for (int column = 0; column < static_cast<int>(values.size()); ++column) {
-            auto* item = new QTableWidgetItem(values.at(column));
-            if (column == 0) {
-                item->setData(
-                    Qt::UserRole,
-                    source ? QString::fromStdString(source->laneId) : QString{});
-                item->setData(Qt::UserRole + 1, source ? source->tick : 0);
-                item->setData(Qt::UserRole + 2, QString::fromStdString(relation.id));
-            }
-            if (column < 2) {
-                item->setFlags(item->flags() & ~Qt::ItemIsEditable);
-            }
-            relationTable_->setItem(row, column, item);
-        }
-    }
-}
-
-void MainWindow::populateValidationTable()
-{
-    const QSignalBlocker blocker(validationTable_);
-    validationTable_->setRowCount(0);
-    const auto* scenario = activeScenario();
-    if (!scenario) return;
-    const auto issues = validateScenario(project_, *scenario);
-    validationTable_->setRowCount(static_cast<int>(issues.size()));
-    for (int row = 0; row < validationTable_->rowCount(); ++row) {
-        const auto& issue = issues.at(static_cast<std::size_t>(row));
-        const auto code = toString(issue.code);
-        const auto* lane = findLane(*scenario, issue.laneId);
-        const std::array<QString, 4> values{{
-            severityText(issue.severity),
-            QString::fromLatin1(code.data(), static_cast<qsizetype>(code.size())),
-            QString::fromStdString(issue.message),
-            issue.laneId.empty()
-                ? QString{}
-                : tr("%1 @ %2")
-                    .arg(lane ? QString::fromStdString(lane->name) : QString::fromStdString(issue.laneId))
-                    .arg(QString::fromStdString(formatTick(issue.tick, project_.timeBase))),
-        }};
-        for (int column = 0; column < static_cast<int>(values.size()); ++column) {
-            auto* item = new QTableWidgetItem(values.at(column));
-            if (column == 0) {
-                item->setData(Qt::UserRole, QString::fromStdString(issue.laneId));
-                item->setData(Qt::UserRole + 1, issue.tick);
-                const QColor color = issue.severity == Severity::Error
-                    ? QColor(239, 108, 115)
-                    : issue.severity == Severity::Warning
-                        ? QColor(255, 183, 77)
-                        : QColor(100, 181, 246);
-                item->setForeground(color);
-            }
-            validationTable_->setItem(row, column, item);
-        }
-    }
 }
 
 void MainWindow::updateWindowTitle()

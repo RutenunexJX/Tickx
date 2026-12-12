@@ -315,8 +315,6 @@ signals:
     void statusMessage(const QString& message);
     void edgeNavigationFeedback(const QString& message);
     void pointerStatusMessage(const QString& message);
-    void eventSelected(const QString& eventId);
-    void relationSelected(const QString& relationId);
     void quickLaneSetupAccepted(
         const QString& laneId,
         const QString& name,

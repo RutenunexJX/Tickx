@@ -356,6 +356,11 @@ std::optional<Lane> laneFromJson(const QJsonValue& value, QString& error)
     return lane;
 }
 
+EventAction defaultDrawingAction(const Event& event)
+{
+    return event.waveformLinked ? EventAction::Toggle : EventAction::Note;
+}
+
 QJsonObject eventToJson(const Event& event)
 {
     QJsonObject object;
@@ -363,9 +368,10 @@ QJsonObject eventToJson(const Event& event)
     object.insert(QStringLiteral("id"), qString(event.id));
     object.insert(QStringLiteral("laneId"), qString(event.laneId));
     object.insert(QStringLiteral("timeTick"), integerValue(event.tick));
-    object.insert(QStringLiteral("action"), latinString(toString(event.action)));
+    if (!object.contains(QStringLiteral("action")) || event.action != defaultDrawingAction(event)) {
+        object.insert(QStringLiteral("action"), latinString(toString(event.action)));
+    }
     object.insert(QStringLiteral("value"), qString(event.value));
-    object.insert(QStringLiteral("expectedResult"), qString(event.expectedResult));
     object.insert(QStringLiteral("clockDomainId"), qString(event.clockDomainId));
     if (event.cycle) {
         object.insert(QStringLiteral("cycle"), integerValue(*event.cycle));
@@ -393,15 +399,11 @@ std::optional<Event> eventFromJson(const QJsonValue& value, QString& error)
     event.tick = *tick;
     const auto actionText = readString(object, QStringLiteral("action"), error);
     if (!error.isEmpty()) return std::nullopt;
-    const auto action = eventActionFromString(actionText);
-    if (!action) {
-        error = QStringLiteral("Unknown event action: %1").arg(qString(actionText));
+    if (actionText.empty()) {
+        error = QStringLiteral("Event action cannot be empty");
         return std::nullopt;
     }
-    event.action = *action;
     event.value = readString(object, QStringLiteral("value"), error, false);
-    if (!error.isEmpty()) return std::nullopt;
-    event.expectedResult = readString(object, QStringLiteral("expectedResult"), error, false);
     if (!error.isEmpty()) return std::nullopt;
     event.clockDomainId = readString(object, QStringLiteral("clockDomainId"), error, false);
     if (!error.isEmpty()) return std::nullopt;
@@ -421,8 +423,15 @@ std::optional<Event> eventFromJson(const QJsonValue& value, QString& error)
     event.waveformLinked = object.value(QStringLiteral("waveformLinked")).toBool(false);
     event.extensions = captureExtensions(
         object,
-        {"id", "laneId", "timeTick", "action", "value", "expectedResult",
+        {"id", "laneId", "timeTick", "action", "value",
          "clockDomainId", "cycle", "description", "linkedSegmentId", "waveformLinked"});
+    if (const auto action = eventActionFromString(actionText)) {
+        event.action = *action;
+    } else {
+        // Preserve unknown metadata without assigning it any editing behavior.
+        event.action = defaultDrawingAction(event);
+        event.extensions.emplace("action", encodeExtensionValue(object.value(QStringLiteral("action"))));
+    }
     return event;
 }
 

@@ -4588,7 +4588,7 @@ bool WaveCanvas::viewportEvent(QEvent* event)
                 const auto details =
                     lane->kind == LaneKind::Clock
                     ? tr("%1 · normal clock · %2–%3\n"
-                         "Right-click or press G/X/R to gate, drive X, or run this period")
+                         "Right-click or press G/X/R to gate, set X, or run this period")
                           .arg(
                               QString::fromStdString(lane->name),
                               QString::fromStdString(formatTick(
@@ -5006,7 +5006,7 @@ void WaveCanvas::contextMenuEvent(QContextMenuEvent* event)
         }
     } else if (lane->kind == LaneKind::Clock) {
         clockGated = menu.addAction(tr("Gate for one period"));
-        clockDisabled = menu.addAction(tr("Drive X for one period"));
+        clockDisabled = menu.addAction(tr("Set X for one period"));
         clockRun = menu.addAction(tr("Run for one period"));
         if (segment) {
             menu.addSeparator();
@@ -7077,7 +7077,6 @@ void WaveCanvas::mousePressEvent(QMouseEvent* event)
                 drawCurrent_ = hitEvent->tick;
                 waveEditPressPosition_ = position;
                 drawing_ = true;
-                emit eventSelected(QString::fromStdString(hitEvent->id));
                 viewport()->setCursor(Qt::SizeHorCursor);
                 viewport()->update();
                 return;
@@ -7289,7 +7288,6 @@ void WaveCanvas::mousePressEvent(QMouseEvent* event)
                 return;
             }
             selectOnlyRelation(relationId);
-            emit relationSelected(QString::fromStdString(relationId));
             if (relationHit.endpoint == RelationEndpoint::None) {
                 relationInteraction_ = RelationInteraction::None;
                 drawing_ = false;
@@ -7335,7 +7333,6 @@ void WaveCanvas::mousePressEvent(QMouseEvent* event)
         selectedLaneId_ = hitEvent->laneId;
         selectedLaneIds_ = {hitEvent->laneId};
         cursorTick_ = hitEvent->tick;
-        emit eventSelected(QString::fromStdString(hitEvent->id));
         emit selectionChanged(QString::fromStdString(hitEvent->laneId), hitEvent->tick);
         viewport()->update();
         return;
@@ -7346,10 +7343,6 @@ void WaveCanvas::mousePressEvent(QMouseEvent* event)
     selectedLaneId_ = lane->id;
     cursorTick_ = snappedTick(tickAtX(position.x()), lane);
     emit selectionChanged(QString::fromStdString(selectedLaneId_), cursorTick_);
-
-    if (const auto* hitEvent = eventAtPosition(position)) {
-        emit eventSelected(QString::fromStdString(hitEvent->id));
-    }
 
     if (tool_ == Tool::Selection
         && event->modifiers().testFlag(Qt::ControlModifier)) {
@@ -20637,7 +20630,6 @@ void WaveCanvas::removeSelectedRelations()
     emit modelEdited();
     emit commandAvailabilityChanged();
     refreshModelForChange(ModelChange::Relations);
-    emit relationSelected({});
     emit statusMessage(
         relationIds.size() == 1
             ? tr("Deleted relation · Ctrl+Z to undo")
@@ -20847,7 +20839,7 @@ void WaveCanvas::commitDraw(const QPoint& releasePosition)
             tr("Mode for %1:").arg(QString::fromStdString(lane->name)),
             {
                 tr("Gated — hold low"),
-                tr("Disabled — drive X"),
+                tr("Disabled — set X"),
                 tr("Run — clear override"),
             },
             0,
@@ -21891,7 +21883,7 @@ void WaveCanvas::editSegmentAt(const QPoint& position)
             tr("Mode for %1:").arg(QString::fromStdString(lane->name)),
             {
                 tr("Gated ? hold low"),
-                tr("Disabled ? drive X"),
+                tr("Disabled — set X"),
                 tr("Run ? clear override"),
             },
             segment->value == "disabled" ? 1 : 0,
@@ -22228,7 +22220,6 @@ void WaveCanvas::commitRelation(const QPoint& releasePosition)
         emit modelEdited();
         emit commandAvailabilityChanged();
         refreshModelForChange(ModelChange::Relations);
-        emit relationSelected(QString::fromStdString(relationId));
         emit statusMessage(
             tr("Retargeted relation endpoint · Ctrl+Z to undo"));
         viewport()->update();
@@ -22282,7 +22273,6 @@ void WaveCanvas::commitRelation(const QPoint& releasePosition)
     emit modelEdited();
     emit commandAvailabilityChanged();
     refreshModelForChange(ModelChange::Relations);
-    emit relationSelected(QString::fromStdString(relation.id));
     emit statusMessage(tr("Created relation · Ctrl+Z to undo"));
     viewport()->update();
 }
@@ -23987,9 +23977,6 @@ void WaveCanvas::drawScenarioOverlays(
             continue;
         }
         ++renderedEventCount;
-        const QColor color = event.action == EventAction::Expect
-            ? QColor(255, 183, 77)
-            : QColor(126, 200, 255);
         const QPolygon marker{
             QPoint(point.x(), point.y() - 6),
             QPoint(point.x() + 6, point.y()),
@@ -23997,7 +23984,7 @@ void WaveCanvas::drawScenarioOverlays(
             QPoint(point.x() - 6, point.y()),
         };
         painter.setPen(QPen(canvasTheme().canvas, 1.0));
-        painter.setBrush(color);
+        painter.setBrush(QColor(126, 200, 255));
         painter.drawPolygon(marker);
         eventHitRegions_.push_back({
             event.id,

@@ -20,15 +20,6 @@ bool isBlankText(const std::string_view value)
         });
 }
 
-
-bool actionControlsWaveform(const EventAction action)
-{
-    return action == EventAction::Drive
-        || action == EventAction::Expect
-        || action == EventAction::Pulse
-        || action == EventAction::Toggle;
-}
-
 void removeRelationsReferencingEvent(
     Scenario& scenario,
     const std::string_view eventId)
@@ -80,7 +71,7 @@ void applyNewEventToWaveform(Scenario& scenario, Event event)
     if (event.tick < 0 || event.tick >= scenario.duration) {
         throw std::invalid_argument("event time is outside the scenario");
     }
-    if (!actionControlsWaveform(event.action) || event.laneId.empty()) {
+    if (!isWaveformAction(event.action) || event.laneId.empty()) {
         scenario.events.push_back(std::move(event));
         return;
     }
@@ -140,7 +131,7 @@ void applyChangedEventToWaveform(
         *existing = std::move(replacement);
         return;
     }
-    if (!actionControlsWaveform(replacement.action)) {
+    if (!isWaveformAction(replacement.action)) {
         throw std::invalid_argument("a waveform-linked event must retain a waveform action");
     }
 
@@ -3202,7 +3193,7 @@ ChangeClockCommand::ChangeClockCommand(
                 event->tick = tick;
                 continue;
             }
-            if (!actionControlsWaveform(event->action)) {
+            if (!isWaveformAction(event->action)) {
                 throw std::invalid_argument(
                     "a waveform-linked cycle event must retain a waveform action");
             }
@@ -3737,7 +3728,7 @@ void RepairWaveformEventLinkCommand::redo()
             throw std::invalid_argument(
                 "event has no waveform link to repair");
         }
-        if (!actionControlsWaveform(event->action)) {
+        if (!isWaveformAction(event->action)) {
             throw std::invalid_argument(
                 "event action cannot control waveform content");
         }

@@ -89,7 +89,6 @@ wave::Project initialProject()
     sourceEvent.id = "event-cli-source";
     sourceEvent.laneId = "lane-cli-0";
     sourceEvent.tick = 100'000;
-    sourceEvent.action = wave::EventAction::Drive;
     sourceEvent.value = "0";
     sourceEvent.description = "CLI source";
     scenario.events.push_back(sourceEvent);
@@ -97,7 +96,6 @@ wave::Project initialProject()
     targetEvent.id = "event-cli-target";
     targetEvent.laneId = "lane-cli-1";
     targetEvent.tick = 200'000;
-    targetEvent.action = wave::EventAction::Expect;
     targetEvent.value = "1";
     targetEvent.description = "CLI target";
     scenario.events.push_back(targetEvent);
