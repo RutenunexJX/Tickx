@@ -1305,7 +1305,8 @@ QString preferredProjectLoadPath(const QString& requestedPath, const QString& re
         if (reservation) *reservation = std::move(lock);
         return file.filePath();
     }
-    return origin.projectPath;
+    // Only an ordinary project open may fall back to the original file.
+    return exact ? QString{} : origin.projectPath;
 }
 
 MainWindow::MainWindow(Project project, QString projectFile, QWidget* parent,
@@ -2415,19 +2416,20 @@ void MainWindow::openRecentProject(const QString& path)
     openProjectPath(normalized);
 }
 
-void MainWindow::openProjectPath(const QString& path)
+bool MainWindow::openProjectPath(const QString& path)
 {
     const auto normalized = normalizedProjectPath(path);
     if (sameFilePath(projectFile_, normalized)) {
         statusBar()->showMessage(
             tr("Already open: %1").arg(normalized),
             5'000);
-        return;
+        return true;
     }
-    if (!commitPendingEdits()) return;
+    if (!commitPendingEdits()) return false;
     if (!pendingQuickLaneId_.isEmpty()) cancelQuickLaneSetup(pendingQuickLaneId_);
-    if (!confirmDiscardChanges()) return;
-    if (!loadFromPath(normalized) && dirty_) scheduleAutosave();
+    if (loadFromPath(normalized)) return true;
+    if (dirty_) scheduleAutosave();
+    return false;
 }
 
 bool MainWindow::openSuiteProject(const QString& path)
@@ -2439,16 +2441,13 @@ bool MainWindow::openSuiteProject(const QString& path)
         inspectExternalProjectFile();
         if (!sameProjectFileRevision(loadedProjectRevision_, projectFileRevision(normalized)))
             return false;
-    } else {
-        openProjectPath(normalized);
+    } else if (!openProjectPath(normalized)) {
+        return false;
     }
-    if (sameFilePath(projectFile_, normalized)) {
-        show();
-        raise();
-        activateWindow();
-        return true;
-    }
-    return false;
+    show();
+    raise();
+    activateWindow();
+    return true;
 }
 
 void MainWindow::openProject()
@@ -2460,7 +2459,7 @@ void MainWindow::openProject()
         tr("Open Tickx project"),
         projectDialogDirectory(),
         tr("Tickx project (*.wave.json);;Recovery snapshot (*.autosave);;JSON files (*.json)"));
-    if (path.isEmpty() || !confirmDiscardChanges()) return;
+    if (path.isEmpty()) return;
     if (!loadFromPath(path) && dirty_) scheduleAutosave();
 }
 
@@ -6827,10 +6826,20 @@ void MainWindow::updateWindowTitle()
 
 bool MainWindow::loadFromPath(const QString& path, const bool preferRecovery, QString* automationError, const QString& expectedSha256)
 {
+    const bool explicitDraft = path.endsWith(snapshotSuffix, Qt::CaseInsensitive);
+    // For an explicit selection, validate and reserve the draft before the
+    // user can discard the current document's recovery data.
+    if (preferRecovery && !explicitDraft && !confirmDiscardChanges()) return false;
     std::unique_ptr<QLockFile> reservation;
-    const auto selectedPath = preferRecovery || path.endsWith(snapshotSuffix, Qt::CaseInsensitive)
+    const auto selectedPath = preferRecovery || explicitDraft
         ? preferredProjectLoadPath(path, recoveryScope_, &reservation)
         : path;
+    if (explicitDraft && selectedPath != path) {
+        const auto error = tr("Cannot open the selected recovery snapshot. It may be missing, invalid, or in use.\n%1").arg(path);
+        if (automationError) *automationError = error;
+        else ui::MessageBox::critical(this, tr("Open failed"), error);
+        return false;
+    }
     QByteArray contents;
     const auto readRevision = projectFileRevision(selectedPath, &contents);
     if (!expectedSha256.isEmpty()
@@ -6844,6 +6853,7 @@ bool MainWindow::loadFromPath(const QString& path, const bool preferRecovery, QS
         else ui::MessageBox::critical(this, tr("Open failed"), result.error);
         return false;
     }
+    if (preferRecovery && explicitDraft && !confirmDiscardChanges()) return false;
     rememberActiveScenarioLocation();
     if (autosaveTimer_) autosaveTimer_->stop();
     ++autosaveGeneration_;
@@ -6898,9 +6908,19 @@ bool MainWindow::loadFromPath(const QString& path, const bool preferRecovery, QS
     return true;
 }
 
-bool MainWindow::writeToPath(const QString& path, QString* automationError)
+bool MainWindow::writeToPath(const QString& path, QString* automationError, const bool dryRun)
 {
     const auto previousSnapshot = ownedRecoveryPath();
+    // The reservation also identifies aliases while a first autosave is in flight.
+    if (sameFilePath(path, previousSnapshot)
+        || (recoveryLock_ && (sameFilePath(path, recoveryLock_->fileName())
+            || sameFilePath(path + snapshotLockSuffix, recoveryLock_->fileName())))) {
+        const auto error = tr("This file is the current recovery snapshot. Choose another project file.");
+        if (automationError) *automationError = error;
+        else ui::MessageBox::critical(this, tr("Save failed"), error);
+        return false;
+    }
+    if (dryRun) return true;
     const auto overwritesLoadedProject = !projectFile_.isEmpty()
         && sameFilePath(path, projectFile_);
     if (overwritesLoadedProject) {

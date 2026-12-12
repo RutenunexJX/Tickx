@@ -255,10 +255,10 @@ private:
     void updateRecentProjectsMenu();
     void rememberProjectPath(const QString& path);
     void openRecentProject(const QString& path);
-    void openProjectPath(const QString& path);
+    bool openProjectPath(const QString& path);
     [[nodiscard]] QString projectDialogDirectory() const;
     bool loadFromPath(const QString& path, bool preferRecovery = true, QString* automationError = nullptr, const QString& expectedSha256 = {});
-    bool writeToPath(const QString& path, QString* automationError = nullptr);
+    bool writeToPath(const QString& path, QString* automationError = nullptr, bool dryRun = false);
     void isolateAbandonedRecoverySnapshotsAfterReload();
     bool discardRecoverySnapshots();
     bool confirmDiscardChanges();

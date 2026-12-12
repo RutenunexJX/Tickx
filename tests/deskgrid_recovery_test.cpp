@@ -27,6 +27,7 @@
 #include <QUrl>
 
 #include <cstdlib>
+#include <filesystem>
 #include <memory>
 #include <optional>
 
@@ -406,6 +407,106 @@ private slots:
         QCOMPARE(wave::preferredProjectLoadPath(b, {}, &reservation), sibling);
         QVERIFY(reservation);
         QCOMPARE(sha256(sibling), originalDraft);
+    }
+
+    void saveCannotReplaceOwnSnapshot()
+    {
+        if (writer_) return;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("ledger.wave.json");
+        const auto draft = snapshot(path, {});
+        auto project = wave::makeDemonstrationProject();
+        project.scenarios.front().duration = 370'000;
+        QVERIFY(wave::saveProjectFileAtomic(project, path));
+        auto window = openProject(path, {});
+        QVERIFY(window);
+        QVERIFY(editAndWaitForAutosave(*window, 480'000));
+        const auto originalDraft = sha256(draft);
+        QCOMPARE(savedDuration(draft), 480'000);
+        QStringList targets{draft, dir.filePath("./ledger.wave.json.autosave")};
+        if (QFileInfo::exists(draft.toUpper())) targets << draft.toUpper();
+        const auto alias = dir.filePath("other-name.wave.json");
+        std::error_code ec;
+        std::filesystem::create_hard_link(QFileInfo(draft).filesystemAbsoluteFilePath(),
+                                          QFileInfo(alias).filesystemAbsoluteFilePath(), ec);
+        if (!ec) targets << alias;
+        QVERIFY(editDuration(*window, 590'000));
+        const auto state = window->automationSessionState();
+        for (const auto& target : targets) {
+            for (const bool dryRun : {false, true}) {
+                const auto reply = window->executeSessionCommand("save", {
+                    {"projectPath", target}, {"dryRun", dryRun},
+                    {"expectedDiskSha256", QString::fromLatin1(originalDraft)},
+                    {"expectedModelSha256", state.value("modelSha256")},
+                });
+                QVERIFY(!reply.value("ok").toBool());
+                QCOMPARE(reply.value("error").toObject().value("code").toString(), "write-failed");
+                QVERIFY(!reply.value("written").toBool());
+                const auto after = window->automationSessionState();
+                QCOMPARE(after.value("projectPath"), state.value("projectPath"));
+                QCOMPARE(after.value("modelSha256"), state.value("modelSha256"));
+                QVERIFY(after.value("dirty").toBool());
+                QCOMPARE(sha256(draft), originalDraft);
+                QCOMPARE(savedDuration(path), 370'000);
+            }
+        }
+        QVERIFY(save(*window).value("ok").toBool());
+        QCOMPARE(savedDuration(path), 590'000);
+        QVERIFY(!QFileInfo::exists(draft));
+    }
+
+    void explicitSnapshotOpen_data()
+    {
+        QTest::addColumn<QString>("mode");
+        for (const auto* mode : {"missing", "invalid", "locked", "valid"})
+            QTest::newRow(mode) << QString::fromLatin1(mode);
+    }
+
+    void explicitSnapshotOpen()
+    {
+        if (writer_) return;
+        QFETCH(QString, mode);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("ledger.wave.json");
+        const auto draft = snapshot(path, {});
+        auto project = wave::makeDemonstrationProject();
+        project.scenarios.front().duration = 370'000;
+        QVERIFY(wave::saveProjectFileAtomic(project, path));
+        project.scenarios.front().duration = 480'000;
+        if (mode == "invalid") {
+            QFile broken(draft);
+            QVERIFY(broken.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+            QCOMPARE(broken.write("{"), 1);
+        } else if (mode != "missing") {
+            QVERIFY(wave::saveProjectFileAtomic(project, draft));
+        }
+        QLockFile lock(draft + ".lock");
+        if (mode == "locked") QVERIFY(lock.tryLock());
+        const auto digest = sha256(draft);
+        if (mode != "valid") {
+            QVERIFY(wave::preferredProjectLoadPath(draft).isEmpty());
+            QCOMPARE(wave::preferredProjectLoadPath(path), path);
+        }
+        project.scenarios.front().duration = 220'000;
+        wave::MainWindow window(project, {});
+        const auto before = window.automationSessionState();
+        const auto reply = window.executeSessionCommand("open", {{"projectPath", draft}});
+        const auto after = window.automationSessionState();
+        QCOMPARE(reply.value("ok").toBool(), mode == "valid");
+        QCOMPARE(after.value("dirty").toBool(), mode == "valid");
+        if (mode == "valid") {
+            QCOMPARE(window.project().scenarios.front().duration, 480'000);
+            QCOMPARE(after.value("projectPath").toString(), path);
+        } else {
+            QCOMPARE(reply.value("error").toObject().value("code").toString(), "project-open-failed");
+            QCOMPARE(after.value("projectPath"), before.value("projectPath"));
+            QCOMPARE(after.value("modelSha256"), before.value("modelSha256"));
+            QCOMPARE(window.project().scenarios.front().duration, 220'000);
+        }
+        QCOMPARE(sha256(draft), digest);
+        QCOMPARE(savedDuration(path), 370'000);
     }
 
     void standaloneRecovery_data()

@@ -443,9 +443,17 @@ int main(int argc, char* argv[])
         project.scenarios.push_back(std::move(scenario));
     }
     if (!projectPath.isEmpty()) {
+        const auto requestedPath = projectPath;
         if (!recoveryReservation)
-            projectPath = wave::preferredProjectLoadPath(projectPath, deskGridNode, &recoveryReservation);
-        const auto loadResult = wave::loadProjectFile(projectPath);
+            projectPath = wave::preferredProjectLoadPath(requestedPath, deskGridNode, &recoveryReservation);
+        wave::ProjectLoadResult loadResult;
+        if (requestedPath.endsWith(QStringLiteral(".autosave"), Qt::CaseInsensitive)
+            && projectPath != requestedPath) {
+            loadResult.error = QObject::tr("Cannot open the selected recovery snapshot. It may be missing, invalid, or in use.\n%1")
+                .arg(requestedPath);
+        } else {
+            loadResult = wave::loadProjectFile(projectPath);
+        }
         if (!loadResult.ok()) {
 #ifdef Q_OS_WIN
             if (!deskGridEndpoint.isEmpty()) {

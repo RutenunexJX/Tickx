@@ -275,9 +275,9 @@ QJsonObject MainWindow::executeSessionCommand(
         if (sameFilePath(path, projectFile_)
             && !sameProjectFileRevision(disk, loadedProjectRevision_))
             return fail("disk-revision-conflict", "The window has not adopted this disk revision.");
-        if (dryRun) return success({{"dryRun", true}, {"written", false}});
         QString error;
-        if (!writeToPath(path, &error)) return fail("write-failed", error);
+        if (!writeToPath(path, &error, dryRun)) return fail("write-failed", error);
+        if (dryRun) return success({{"dryRun", true}, {"written", false}});
         return success({{"written", true}});
     }
     if (command == "undo" || command == "redo") {
