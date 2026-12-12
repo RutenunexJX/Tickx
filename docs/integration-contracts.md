@@ -76,6 +76,10 @@ wave-bridge import-signals project.wave.json signals.json output.wave.json `
 新增信号违反这些约束时，整批导入返回 2，报告 `lane-clock-domain-invalid` 和信号 ID，
 保留已有输出。工程中原有的时钟域错误可另行修复。
 
+所有场景共用工程的来源记录。按 `zeroslack-signal-list` 和 `sourceProjectId` 区分来源，
+重复导入保留已有记录的路径、哈希、摘要与扩展字段。重新导入原来源的信号可补回缺失的来源记录。
+空清单或仅命中其他来源的已有信号时，来源记录保持不变。
+
 ## Private Frame Workbench
 
 ```powershell

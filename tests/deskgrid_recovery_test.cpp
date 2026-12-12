@@ -2,15 +2,21 @@
 #include "wave_canvas.h"
 #include "wave/project_io.h"
 
+#include <QAction>
 #include <QApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QFile>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QLineEdit>
+#include <QLockFile>
+#include <QMenu>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QProcess>
 #include <QPushButton>
 #include <QSettings>
@@ -18,6 +24,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <QUrl>
 
 #include <cstdlib>
 #include <memory>
@@ -290,6 +297,115 @@ private slots:
             restored.reset();
             QVERIFY(QFile::remove(sibling));
         }
+    }
+
+    void distinctProjectPaths_data()
+    {
+        QTest::addColumn<QString>("first");
+        QTest::addColumn<QString>("second");
+        QTest::newRow("micro-mu") << QStringLiteral("\u00b5s") << QStringLiteral("\u03bcs");
+        QTest::newRow("K-kelvin") << QStringLiteral("K") << QStringLiteral("\u212a");
+        QTest::newRow("sigma-final") << QStringLiteral("\u03c3") << QStringLiteral("\u03c2");
+        QTest::newRow("control") << QStringLiteral("A") << QStringLiteral("B");
+    }
+
+    void distinctProjectPaths()
+    {
+        if (writer_) return;
+        QFETCH(QString, first);
+        QFETCH(QString, second);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QDir root(QFileInfo(dir.path()).canonicalFilePath());
+        const auto a = root.filePath(first + ".wave.json");
+        const auto b = root.filePath(second + ".wave.json");
+        auto project = wave::makeDemonstrationProject();
+        project.scenarios.front().duration = 290'000;
+        QVERIFY(wave::saveProjectFileAtomic(project, a));
+        if (QFileInfo::exists(b)) QSKIP("The volume resolves these spellings to the same file");
+        const auto originalA = sha256(a);
+        project.scenarios.front().duration = 330'000;
+        QVERIFY(wave::saveProjectFileAtomic(project, b));
+        QSettings{}.remove("files/recentProjects");
+        auto window = openProject(a, {});
+        QVERIFY(window);
+        auto* canvas = window->findChild<wave::WaveCanvas*>("WaveCanvas");
+        QVERIFY(canvas);
+        const auto current = [&] { return window->automationSessionState().value("projectPath").toString(); };
+        for (const auto& target : {b, a}) {
+            canvas->goToTick(target == b ? 25'000 : 105'000);
+            QMimeData mime;
+            mime.setUrls({QUrl::fromLocalFile(target)});
+            QDragEnterEvent enter({3, 4}, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(canvas->viewport(), &enter);
+            QVERIFY(enter.isAccepted());
+            QDropEvent drop({3, 4}, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(canvas->viewport(), &drop);
+            QVERIFY(drop.isAccepted());
+            QCoreApplication::processEvents();
+            QCOMPARE(current(), target);
+        }
+        QCOMPARE(canvas->cursorTick(), 25'000);
+        auto* recent = window->findChild<QMenu*>("RecentProjectsMenu");
+        QVERIFY(recent);
+        QCoreApplication::processEvents();
+        QCOMPARE(recent->actions().size(), 2);
+        QCOMPARE(recent->actions().at(0)->data().toString(), a);
+        QCOMPARE(recent->actions().at(1)->data().toString(), b);
+        recent->actions().at(1)->trigger();
+        QCOMPARE(current(), b);
+        QCOMPARE(canvas->cursorTick(), 105'000);
+        QVERIFY(window->openSuiteProject(a));
+        QCOMPARE(current(), a);
+        QVERIFY(window->executeSessionCommand("open", {{"projectPath", b}}).value("ok").toBool());
+        QCOMPARE(current(), b);
+        QCOMPARE(window->project().scenarios.front().duration, 330'000);
+        QVERIFY(editDuration(*window, 540'000));
+        QVERIFY(save(*window).value("ok").toBool());
+        QCOMPARE(savedDuration(b), 540'000);
+        QCOMPARE(sha256(a), originalA);
+    }
+
+    void siblingDraftOwner_data() { distinctProjectPaths_data(); }
+
+    void siblingDraftOwner()
+    {
+        if (writer_) return;
+        QFETCH(QString, first);
+        QFETCH(QString, second);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto a = dir.filePath(first + ".wave.json");
+        const auto b = dir.filePath(second + ".wave.json");
+        auto project = wave::makeDemonstrationProject();
+        QVERIFY(wave::saveProjectFileAtomic(project, a));
+        if (QFileInfo::exists(b)) QSKIP("The volume resolves these spellings to the same file");
+        QVERIFY(wave::saveProjectFileAtomic(project, b));
+        const auto primary = snapshot(b, {});
+        const auto sibling = primary + ".0123456789abcdef0123456789abcdef.autosave";
+        project.scenarios.front().duration = 490'000;
+        QVERIFY(wave::saveProjectFileAtomic(project, sibling));
+        QFile draft(sibling);
+        QVERIFY(draft.open(QIODevice::ReadWrite));
+        QVERIFY(draft.setFileTime(QDateTime::currentDateTimeUtc().addSecs(10),
+                                  QFileDevice::FileModificationTime));
+        draft.close();
+        const auto originalDraft = sha256(sibling);
+        std::unique_ptr<QLockFile> reservation;
+        QCOMPARE(wave::preferredProjectLoadPath(a, {}, &reservation), a);
+        QVERIFY(!reservation);
+        QCOMPARE(wave::preferredProjectLoadPath(b), sibling);
+        const auto alias = dir.filePath(second + ".WAVE.JSON");
+        if (QFileInfo::exists(alias)) {
+            QVERIFY(wave::sameFilePath(alias, b));
+            QCOMPARE(savedDuration(wave::preferredProjectLoadPath(alias)), 490'000);
+        }
+        QVERIFY(wave::saveProjectFileAtomic(project, primary));
+        QCOMPARE(wave::preferredProjectLoadPath(a, {}, &reservation), a);
+        QVERIFY(!reservation);
+        QCOMPARE(wave::preferredProjectLoadPath(b, {}, &reservation), sibling);
+        QVERIFY(reservation);
+        QCOMPARE(sha256(sibling), originalDraft);
     }
 
     void standaloneRecovery_data()

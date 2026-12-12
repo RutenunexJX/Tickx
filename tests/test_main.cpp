@@ -4736,14 +4736,41 @@ void testCrossApplicationContracts()
     expect(
         wave::findLane(project.scenarios.front(), "zeroslack-ready") != nullptr,
         "ZeroSlack signal definition was not added");
-    expect(
-        std::any_of(
-            project.linkedResources.begin(),
-            project.linkedResources.end(),
-            [](const wave::LinkedResource& resource) {
-                return resource.kind == "zeroslack-signal-list";
-            }),
-        "ZeroSlack source reference was not retained");
+    auto& resources = project.linkedResources;
+    const auto& source = *signalList.signalList;
+    const auto original = std::find_if(resources.begin(), resources.end(), [&](const auto& resource) {
+        return resource.kind == "zeroslack-signal-list" && resource.stableId == source.sourceProjectId;
+    });
+    expect(original != resources.end(), "ZeroSlack source reference was not retained");
+    original->path = "signals/original.json";
+    original->contentHash = "first-hash";
+    original->summary = "Annotated source";
+    original->extensions["futureRecord"] = R"({"value":[1,true]})";
+    const auto annotated = resources;
+    const auto repeated = wave::applyZeroSlackSignalList(project, project.scenarios.front(), source);
+    expect(repeated.added == 0 && repeated.existing == 2 && resources == annotated,
+        "re-import replaced an annotated source");
+
+    wave::ZeroSlackSignalList other;
+    other.sourceProjectId = "another-source";
+    auto& second = project.scenarios.emplace_back();
+    const auto empty = wave::applyZeroSlackSignalList(project, second, other);
+    expect(empty.added == 0 && empty.existing == 0 && resources == annotated,
+        "an empty list changed the project references");
+    other.signalDefinitions.push_back(source.signalDefinitions.back());
+    const auto collision = wave::applyZeroSlackSignalList(project, project.scenarios.front(), other);
+    expect(collision.added == 0 && collision.existing == 1 && resources == annotated,
+        "a stable ID collision attributed an existing lane to the wrong source");
+    const auto added = wave::applyZeroSlackSignalList(project, second, other);
+    expect(added.added == 1 && resources.size() == annotated.size() + 1
+            && resources.back().stableId == other.sourceProjectId
+            && std::equal(annotated.begin(), annotated.end(), resources.begin()),
+        "an import into a second scenario changed the first source");
+    const auto both = resources;
+    resources.pop_back();
+    const auto repaired = wave::applyZeroSlackSignalList(project, second, other);
+    expect(repaired.added == 0 && repaired.existing == 1 && resources == both,
+        "the matching signal list did not restore its missing reference");
 
     QFile frameFile(QString::fromStdWString(
         (exampleRoot / "integration" / "frame_sample_reference.json").wstring()));

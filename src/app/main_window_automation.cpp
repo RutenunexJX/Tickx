@@ -25,20 +25,6 @@ QString modelRevision(const Project& project)
         serializeProject(project), QCryptographicHash::Sha256).toHex());
 }
 
-bool equalPath(const QString& left, const QString& right)
-{
-    auto canonical = [](const QString& path) {
-        const QFileInfo info(path);
-        return info.canonicalFilePath().isEmpty()
-            ? info.absoluteFilePath() : info.canonicalFilePath();
-    };
-#ifdef Q_OS_WIN
-    return canonical(left).compare(canonical(right), Qt::CaseInsensitive) == 0;
-#else
-    return canonical(left) == canonical(right);
-#endif
-}
-
 QJsonArray strings(const QStringList& values)
 {
     return QJsonArray::fromStringList(values);
@@ -205,7 +191,7 @@ QJsonObject MainWindow::executeSessionCommand(
             return fail("disk-revision-conflict", "Disk revision differs from expectedDiskSha256.");
         if (QFileInfo(path).size() > 64 * 1024 * 1024)
             return fail("input-too-large", "Online open is limited to 64 MiB.");
-        if (!projectFile_.isEmpty() && equalPath(path, projectFile_)) {
+        if (sameFilePath(path, projectFile_)) {
             scheduleExternalProjectInspection();
             if (projectFileDebounceTimer_) projectFileDebounceTimer_->stop();
             inspectExternalProjectFile();
@@ -286,7 +272,7 @@ QJsonObject MainWindow::executeSessionCommand(
                 && (disk.state != ProjectFileRevision::State::Present
                     || expected != QString::fromLatin1(disk.sha256.toHex()))))
             return fail("disk-revision-conflict", "The save destination has changed.");
-        if (!projectFile_.isEmpty() && equalPath(path, projectFile_)
+        if (sameFilePath(path, projectFile_)
             && !sameProjectFileRevision(disk, loadedProjectRevision_))
             return fail("disk-revision-conflict", "The window has not adopted this disk revision.");
         if (dryRun) return success({{"dryRun", true}, {"written", false}});

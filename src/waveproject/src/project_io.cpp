@@ -1097,12 +1097,8 @@ bool sameFilePath(const QString& left, const QString& right)
 {
     if (left.isEmpty() || right.isEmpty()) return false;
     const QFileInfo a(left), b(right);
-#ifdef Q_OS_WIN
-    constexpr auto sensitivity = Qt::CaseInsensitive;
-#else
-    constexpr auto sensitivity = Qt::CaseSensitive;
-#endif
-    if (a.absoluteFilePath().compare(b.absoluteFilePath(), sensitivity) == 0) return true;
+    // Unicode case folding can conflate distinct files even on Windows.
+    if (a.absoluteFilePath() == b.absoluteFilePath()) return true;
     if (!a.exists() || !b.exists()) return false;
     std::error_code error;
     return std::filesystem::equivalent(a.filesystemAbsoluteFilePath(), b.filesystemAbsoluteFilePath(), error);

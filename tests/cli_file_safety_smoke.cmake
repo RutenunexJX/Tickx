@@ -17,6 +17,17 @@ function(run rc)
     set(report "${out}" PARENT_SCOPE)
 endfunction()
 
+if(WIN32)
+    # A narrow CRT may expand the Kelvin sign as '?' across the three filenames.
+    foreach(stem K Z K)
+        file(COPY_FILE "${dir}/drawing.json" "${dir}/${stem}.wave.json")
+    endforeach()
+    run(0 "${APP}" K.wave.json --version)
+    if(NOT report MATCHES "^Tickx ")
+        message(FATAL_ERROR "Unicode startup argument changed command dispatch")
+    endif()
+endif()
+
 foreach(name drawing signals frame ops)
     file(SHA256 "${dir}/${name}.json" digest_${name})
     set(aliases "${name}.json" "${dir}/${name}.json" "images/../${name}.json")

@@ -739,6 +739,7 @@ add_test(
 add_test(
     NAME wave-cli-file-safety-smoke
     COMMAND "${CMAKE_COMMAND}"
+            "-DAPP=$<TARGET_FILE:Tickx>"
             "-DCLI=$<TARGET_FILE:wave-cli>"
             "-DBRIDGE=$<TARGET_FILE:wave-bridge>"
             "-DSOURCE=${CMAKE_SOURCE_DIR}/examples/handshake"

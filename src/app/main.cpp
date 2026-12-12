@@ -118,7 +118,10 @@ int main(int argc, char* argv[])
     bool showVersion = false;
     auto testSettingsDirectory = qEnvironmentVariable("WAVEWORKBENCH_SETTINGS_DIR");
     QString suiteRuntimeEndpoint;
-    for (const auto& argument : application.arguments()) {
+    // On Windows the narrow CRT argv can expand an unrepresentable character
+    // as a wildcard. Qt reads the original Unicode command line.
+    const auto arguments = application.arguments();
+    for (const auto& argument : arguments) {
         if (argument.startsWith("--settings-dir=")) testSettingsDirectory = argument.mid(15);
         if (argument.startsWith("--suite-runtime=")) suiteRuntimeEndpoint = argument.mid(16);
     }
@@ -173,8 +176,8 @@ int main(int argc, char* argv[])
     QString userJourneySavePath;
     bool fileConflictSmoke = false;
     QString fileConflictSmokePath;
-    for (int index = 1; index < argc; ++index) {
-        const auto argument = application.arguments().at(index);
+    for (qsizetype index = 1; index < arguments.size(); ++index) {
+        const auto& argument = arguments.at(index);
         if (argument == QStringLiteral("--version")) {
             showVersion = true;
             continue;
@@ -188,8 +191,8 @@ int main(int argc, char* argv[])
         if (argument.startsWith("--settings-dir=") || argument.startsWith("--suite-runtime=")) continue;
         if (argument == QStringLiteral("--deskgrid-session")) {
 #ifdef Q_OS_WIN
-            if (!deskGridEndpoint.isEmpty() || ++index >= argc) return 2;
-            deskGridEndpoint = application.arguments().at(index);
+            if (!deskGridEndpoint.isEmpty() || ++index >= arguments.size()) return 2;
+            deskGridEndpoint = arguments.at(index);
             if (deskGridEndpoint.isEmpty() || deskGridEndpoint.size() > 200
                 || deskGridEndpoint.contains(QLatin1Char('/')) || deskGridEndpoint.contains(QLatin1Char('\\')))
                 return 2;

@@ -181,10 +181,19 @@ SignalImportResult applyZeroSlackSignalList(
 {
     SignalImportResult result;
     const auto originalCount = scenario.lanes.size();
+    const auto sourceId = jsonStringValue(signalList.sourceProjectId);
+    const auto sourceApp = jsonStringValue("ZeroSlack");
+    bool hasSourceLane = false;
     for (const auto& definition : signalList.signalDefinitions) {
         const auto existing = findLane(scenario, definition.stableId);
         if (existing) {
             ++result.existing;
+            const auto id = existing->extensions.find("sourceProjectId");
+            const auto app = existing->extensions.find("sourceApplication");
+            if (id != existing->extensions.end() && id->second == sourceId
+                && app != existing->extensions.end() && app->second == sourceApp) {
+                hasSourceLane = true;
+            }
             if (existing->width != definition.width || existing->kind != definition.kind) {
                 result.diagnostics.append(
                     QStringLiteral("Existing lane %1 has a different kind or width; preserved unchanged.")
@@ -208,13 +217,10 @@ SignalImportResult applyZeroSlackSignalList(
         lane.color = "#4fc3f7";
         lane.height = 56;
         lane.visible = true;
-        lane.extensions.emplace(
-            "sourceApplication",
-            jsonStringValue("ZeroSlack"));
-        lane.extensions.emplace(
-            "sourceProjectId",
-            jsonStringValue(signalList.sourceProjectId));
+        lane.extensions.emplace("sourceApplication", sourceApp);
+        lane.extensions.emplace("sourceProjectId", sourceId);
         scenario.lanes.push_back(std::move(lane));
+        hasSourceLane = true;
         ++result.added;
     }
     if (!result.errors.isEmpty()) {
@@ -222,22 +228,18 @@ SignalImportResult applyZeroSlackSignalList(
         result.added = 0;
         return result;
     }
-    project.linkedResources.erase(
-        std::remove_if(
-            project.linkedResources.begin(),
-            project.linkedResources.end(),
-            [](const LinkedResource& resource) {
-                return resource.kind == "zeroslack-signal-list";
-            }),
-        project.linkedResources.end());
-    project.linkedResources.push_back({
-        "zeroslack-signal-list",
-        {},
-        signalList.sourceProjectId,
-        {},
-        "Imported ZeroSlack signal definitions",
-        {},
-    });
+    // References are shared by all scenarios. Re-import can repair a missing
+    // reference, but a signal list does not own an existing record's metadata.
+    if (hasSourceLane && std::none_of(project.linkedResources.begin(), project.linkedResources.end(),
+            [&](const LinkedResource& resource) {
+                return resource.kind == "zeroslack-signal-list"
+                    && resource.stableId == signalList.sourceProjectId;
+            })) {
+        project.linkedResources.push_back({
+            "zeroslack-signal-list", {}, signalList.sourceProjectId, {},
+            "Imported ZeroSlack signal definitions", {},
+        });
+    }
     return result;
 }
 

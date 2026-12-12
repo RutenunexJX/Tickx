@@ -402,13 +402,12 @@ QString normalizedProjectPath(const QString& path)
         : QDir::cleanPath(QFileInfo(path).absoluteFilePath());
 }
 
-bool sameProjectPath(const QString& left, const QString& right)
+QString projectPreferencePath(const QString& path)
 {
-    const auto normalizedLeft = normalizedProjectPath(left);
-    const auto normalizedRight = normalizedProjectPath(right);
-    return !normalizedLeft.isEmpty()
-        && !normalizedRight.isEmpty()
-        && QString::compare(normalizedLeft, normalizedRight, Qt::CaseInsensitive) == 0;
+    // Keep the existing settings key only when its spelling names this file.
+    const auto normalized = normalizedProjectPath(path);
+    const auto folded = normalized.toCaseFolded();
+    return sameFilePath(normalized, folded) ? folded : normalized;
 }
 
 std::optional<QString> droppedProjectPath(const QMimeData* mimeData)
@@ -439,7 +438,7 @@ QStringList storedRecentProjectPaths()
             result.cbegin(),
             result.cend(),
             [&path](const QString& existing) {
-                return sameProjectPath(existing, path);
+                return sameFilePath(existing, path);
             });
         if (!duplicate) result.push_back(path);
         if (result.size() == maximumRecentProjects) break;
@@ -511,13 +510,13 @@ QJsonObject recoveryRecord(const Project& snapshot, const QString& scope)
 SnapshotOrigin snapshotOrigin(const QString& loadedPath)
 {
     const auto primary = primarySnapshotPath(loadedPath);
-    if (sameProjectPath(primary, untitledRecoveryPath())) return {};
+    if (sameFilePath(primary, untitledRecoveryPath())) return {};
     const QFileInfo snapshot(loadedPath);
     auto directory = snapshot.absoluteDir();
     const auto scope = directory.dirName();
     const auto suffix = QStringLiteral(".autosave");
     if (isDeskGridNodeKey(scope)) {
-        if (sameProjectPath(loadedPath, scopedUntitledRecoveryPath(scope))) return {{}, scope};
+        if (sameFilePath(loadedPath, scopedUntitledRecoveryPath(scope))) return {{}, scope};
         if (directory.cdUp() && directory.dirName() == QStringLiteral(".tickx-recovery") && directory.cdUp())
             return {directory.filePath(snapshot.fileName().chopped(suffix.size())), scope};
     }
@@ -826,8 +825,8 @@ void MainWindow::scheduleExternalProjectInspection(
     if (!changedPath.isEmpty()) {
         const auto projectPath = normalizedProjectPath(projectFile_);
         const auto directory = QFileInfo(projectPath).absoluteDir().absolutePath();
-        if (!sameProjectPath(changedPath, projectPath)
-            && !sameProjectPath(changedPath, directory)) {
+        if (!sameFilePath(changedPath, projectPath)
+            && !sameFilePath(changedPath, directory)) {
             return;
         }
     }
@@ -1280,7 +1279,15 @@ QString preferredProjectLoadPath(const QString& requestedPath, const QString& re
         const auto siblings = base.absoluteDir().entryInfoList(
             {QStringLiteral("*.autosave.*.autosave")}, QDir::Files | QDir::Hidden);
         for (const auto& file : siblings) {
-            if (sameProjectPath(primarySnapshotPath(file.filePath()), primary)) candidates << file;
+            const auto sibling = file.filePath();
+            const auto stem = primarySnapshotPath(sibling);
+            if (stem == sibling) continue;
+            // A sibling can outlive the primary draft. Verify its original
+            // project and the actual draft at the requested spelling.
+            if (!origin.projectPath.isEmpty()
+                && !sameFilePath(stem.chopped(snapshotSuffix.size()), origin.projectPath)) continue;
+            const auto expected = primary + sibling.sliced(stem.size());
+            if (sameFilePath(sibling, expected)) candidates << QFileInfo(expected);
         }
         std::stable_sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
             return a.lastModified() > b.lastModified();
@@ -2358,7 +2365,7 @@ void MainWindow::rememberProjectPath(const QString& path)
 
     auto paths = storedRecentProjectPaths();
     paths.removeIf([&normalized](const QString& existing) {
-        return sameProjectPath(existing, normalized);
+        return sameFilePath(existing, normalized);
     });
     paths.prepend(normalized);
     while (paths.size() > maximumRecentProjects) paths.removeLast();
@@ -2396,7 +2403,7 @@ void MainWindow::openRecentProject(const QString& path)
     if (!QFileInfo(normalized).isFile()) {
         auto paths = storedRecentProjectPaths();
         paths.removeIf([&normalized](const QString& existing) {
-            return sameProjectPath(existing, normalized);
+            return sameFilePath(existing, normalized);
         });
         storeRecentProjectPaths(paths);
         QTimer::singleShot(0, this, &MainWindow::updateRecentProjectsMenu);
@@ -2411,7 +2418,7 @@ void MainWindow::openRecentProject(const QString& path)
 void MainWindow::openProjectPath(const QString& path)
 {
     const auto normalized = normalizedProjectPath(path);
-    if (sameProjectPath(projectFile_, normalized)) {
+    if (sameFilePath(projectFile_, normalized)) {
         statusBar()->showMessage(
             tr("Already open: %1").arg(normalized),
             5'000);
@@ -2426,7 +2433,7 @@ void MainWindow::openProjectPath(const QString& path)
 bool MainWindow::openSuiteProject(const QString& path)
 {
     const QString normalized = normalizedProjectPath(path);
-    if (sameProjectPath(projectFile_, normalized)) {
+    if (sameFilePath(projectFile_, normalized)) {
         scheduleExternalProjectInspection();
         if (projectFileDebounceTimer_) projectFileDebounceTimer_->stop();
         inspectExternalProjectFile();
@@ -2435,7 +2442,7 @@ bool MainWindow::openSuiteProject(const QString& path)
     } else {
         openProjectPath(normalized);
     }
-    if (sameProjectPath(projectFile_, normalized)) {
+    if (sameFilePath(projectFile_, normalized)) {
         show();
         raise();
         activateWindow();
@@ -5636,9 +5643,9 @@ void MainWindow::createActions()
 
 QString MainWindow::scenarioPreferenceKey() const
 {
-    const auto path = normalizedProjectPath(projectFile_);
+    const auto path = projectPreferencePath(projectFile_);
     if (path.isEmpty() || project_.id.empty()) return {};
-    const auto identity = path.toCaseFolded()
+    const auto identity = path
         + QLatin1Char('\n')
         + QString::fromStdString(project_.id);
     const auto digest = QCryptographicHash::hash(
@@ -5713,13 +5720,13 @@ void MainWindow::scheduleActiveScenarioLocationMemory()
 
 QString MainWindow::scenarioLocationPreferenceKey() const
 {
-    const auto path = normalizedProjectPath(projectFile_);
+    const auto path = projectPreferencePath(projectFile_);
     const auto* scenario = activeScenario();
     if (path.isEmpty() || project_.id.empty()
         || !scenario || scenario->id.empty()) {
         return {};
     }
-    const auto identity = path.toCaseFolded()
+    const auto identity = path
         + QLatin1Char('\n')
         + QString::fromStdString(project_.id)
         + QLatin1Char('\n')
@@ -6843,7 +6850,7 @@ bool MainWindow::loadFromPath(const QString& path, const bool preferRecovery, QS
     autosavePending_ = false;
     canvas_->clearDocumentContexts();
     settleAutosave();
-    if (!preferRecovery && dirty_ && sameProjectPath(path, projectFile_))
+    if (!preferRecovery && dirty_ && sameFilePath(path, projectFile_))
         isolateAbandonedRecoverySnapshotsAfterReload();
     recoveryLock_ = std::move(reservation);
     project_ = *result.project;
@@ -6895,7 +6902,7 @@ bool MainWindow::writeToPath(const QString& path, QString* automationError)
 {
     const auto previousSnapshot = ownedRecoveryPath();
     const auto overwritesLoadedProject = !projectFile_.isEmpty()
-        && sameProjectPath(path, projectFile_);
+        && sameFilePath(path, projectFile_);
     if (overwritesLoadedProject) {
         const auto diskRevision = projectFileRevision(path);
         const auto unreadableRevision =
