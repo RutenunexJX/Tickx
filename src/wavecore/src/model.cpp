@@ -829,7 +829,10 @@ void clearSegmentRange(Lane& lane, const Tick start, const Tick end)
         }
         if (segment.end > end) {
             auto right = segment;
-            right.id = makeStableId("segment");
+            // Transaction links follow a surviving fragment. Edge-linked lanes
+            // need a fresh ID when clearing the original start removes an edge.
+            if (lane.kind != LaneKind::Transaction || segment.start < start)
+                right.id = makeStableId("segment");
             right.start = end;
             result.push_back(std::move(right));
         }

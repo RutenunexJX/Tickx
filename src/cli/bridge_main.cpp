@@ -85,6 +85,15 @@ int main(int argc, char* argv[])
     QString error;
     if (arguments.size() < 4) return usage();
     const auto projectPath = QFileInfo(arguments[2]).absoluteFilePath();
+    const bool hasManifest = command == "import-signals" || command == "link-frame";
+    const int outputIndex = command == "describe" ? 3 : 4;
+    if (arguments.size() <= outputIndex) return usage();
+    const auto output = QFileInfo(arguments[outputIndex]).absoluteFilePath();
+    if (wave::sameFilePath(output, projectPath)
+        || (hasManifest && wave::sameFilePath(output, arguments[3]))) {
+        QTextStream(stderr) << "Output must differ from all input files: " << output << '\n';
+        return 2;
+    }
     const auto loaded = wave::loadProjectFile(projectPath);
     if (!loaded.ok()) {
         QTextStream(stderr) << loaded.error << '\n';
@@ -95,7 +104,6 @@ int main(int argc, char* argv[])
 
     if (command == QStringLiteral("describe")) {
         if (arguments.size() != 4) return usage();
-        const auto output = QFileInfo(arguments[3]).absoluteFilePath();
         if (!writeAtomic(output, wave::makeWorkspaceManifest(project, projectPath), error)) {
             QTextStream(stderr) << "Cannot write workspace manifest: " << error << '\n';
             return 2;
@@ -138,7 +146,10 @@ int main(int argc, char* argv[])
             project,
             scenario,
             *parsed.signalList);
-        const auto output = QFileInfo(arguments[4]).absoluteFilePath();
+        if (!imported.errors.isEmpty()) {
+            QTextStream(stderr) << imported.errors.join(QLatin1Char('\n')) << '\n';
+            return 2;
+        }
         if (!wave::saveProjectFileAtomic(project, output, &error)) {
             QTextStream(stderr) << "Cannot write output project: " << error << '\n';
             return 2;
@@ -166,7 +177,6 @@ int main(int argc, char* argv[])
             return 2;
         }
         const auto linked = wave::linkFrameSample(project, *parsed.reference);
-        const auto output = QFileInfo(arguments[4]).absoluteFilePath();
         if (!wave::saveProjectFileAtomic(project, output, &error)) {
             QTextStream(stderr) << "Cannot write output project: " << error << '\n';
             return 2;
@@ -200,7 +210,6 @@ int main(int argc, char* argv[])
         }
         const auto& scenario =
             project.scenarios.at(*scenarioIndex);
-        const auto output = QFileInfo(arguments[4]).absoluteFilePath();
         const auto entry = wave::makePinloomEntry(
             project,
             scenario,

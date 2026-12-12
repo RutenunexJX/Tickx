@@ -34,11 +34,24 @@ private slots:
                      .value(QStringLiteral("abi")).toInt(), 1);
     }
 
+    void resolvesProjectThroughProjectIo_data()
+    {
+        QTest::addColumn<QString>("method");
+        QTest::addColumn<qint64>("duration");
+        for (const auto& method : {QStringLiteral("resource.resolve"), QStringLiteral("surface.describe")}) {
+            for (qint64 duration : {200000LL, 9007199254740993LL, 9007199254740995LL, 9223372036854775807LL})
+                QTest::newRow(qPrintable(method + QString::number(duration))) << method << duration;
+        }
+    }
+
     void resolvesProjectThroughProjectIo()
     {
+        QFETCH(QString, method);
+        QFETCH(qint64, duration);
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         wave::Project project = wave::makeDemonstrationProject();
+        project.scenarios.front().duration = duration;
         const QString path = directory.filePath(QStringLiteral("demo.wave.json"));
         QString error;
         QVERIFY2(wave::saveProjectFileAtomic(project, path, &error),
@@ -54,12 +67,16 @@ private slots:
         wave::WaveSuiteIntegration integration(nullptr);
         const QJsonObject response = integration.processRequestForTesting(
             SuiteApp::makeRequest(
-                QStringLiteral("resource.resolve"),
-                {{QStringLiteral("uri"), uri.toString()}}));
+                method, {{QStringLiteral("uri"), uri.toString()},
+                         {QStringLiteral("surfaceId"), QStringLiteral("wave.waveform")}}));
         QVERIFY(response.value(QStringLiteral("ok")).toBool());
-        QCOMPARE(response.value(QStringLiteral("result")).toObject()
-                     .value(QStringLiteral("kind")).toString(),
-                 QStringLiteral("wave-project"));
+        const auto wire = QJsonDocument(response).toJson(QJsonDocument::Compact);
+        auto model = QJsonDocument::fromJson(wire).object().value("result").toObject();
+        if (method == "surface.describe") model = model.value("model").toObject();
+        QCOMPARE(model.value("kind").toString(), QStringLiteral("wave-project"));
+        const auto value = model.value("scenarios").toArray().first().toObject().value("duration");
+        QVERIFY(value.isDouble());
+        QCOMPARE(value.toInteger(), duration);
     }
 };
 

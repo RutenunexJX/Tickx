@@ -1,4 +1,6 @@
 #include "wave/integration.h"
+#include "wave/project_io.h"
+#include "wave/validation.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -178,6 +180,7 @@ SignalImportResult applyZeroSlackSignalList(
     const ZeroSlackSignalList& signalList)
 {
     SignalImportResult result;
+    const auto originalCount = scenario.lanes.size();
     for (const auto& definition : signalList.signalDefinitions) {
         const auto existing = findLane(scenario, definition.stableId);
         if (existing) {
@@ -196,6 +199,12 @@ SignalImportResult applyZeroSlackSignalList(
         lane.width = definition.width;
         lane.isSigned = definition.isSigned;
         lane.clockDomainId = definition.clockDomainId;
+        if (const auto issue = validateLaneClock(project, lane)) {
+            result.errors.append(QStringLiteral("%1: %2 (lane %3, clockDomainId=%4)")
+                .arg(QString::fromLatin1(toString(issue->code).data()), qString(issue->message),
+                     qString(lane.id), qString(lane.clockDomainId)));
+            continue;
+        }
         lane.color = "#4fc3f7";
         lane.height = 56;
         lane.visible = true;
@@ -207,6 +216,11 @@ SignalImportResult applyZeroSlackSignalList(
             jsonStringValue(signalList.sourceProjectId));
         scenario.lanes.push_back(std::move(lane));
         ++result.added;
+    }
+    if (!result.errors.isEmpty()) {
+        scenario.lanes.resize(originalCount);
+        result.added = 0;
+        return result;
     }
     project.linkedResources.erase(
         std::remove_if(
@@ -286,20 +300,38 @@ FrameLinkResult linkFrameSample(
     const FrameSampleReference& reference)
 {
     FrameLinkResult result;
-    result.linkedResourceId = reference.frameProjectId + "/"
+    const auto legacyId = reference.frameProjectId + "/"
         + reference.frameId + "/" + reference.sampleId;
+    result.linkedResourceId = legacyId;
+    const bool ambiguous = std::count(legacyId.begin(), legacyId.end(), '/') > 2;
+    if (ambiguous) {
+        // No slash can occur in the encoded key, so it cannot alias a legacy triple.
+        const auto encode = [](const std::string& part) {
+            return QUrl::toPercentEncoding(qString(part)).toStdString();
+        };
+        result.linkedResourceId = "frame:" + encode(reference.frameProjectId)
+            + ":" + encode(reference.frameId) + ":" + encode(reference.sampleId);
+    }
     auto iterator = std::find_if(
         project.linkedResources.begin(),
         project.linkedResources.end(),
-        [&result](const LinkedResource& resource) {
-            return resource.kind == "private-frame-sample"
-                && resource.stableId == result.linkedResourceId;
+        [&](const LinkedResource& resource) {
+            if (resource.kind != "private-frame-sample") return false;
+            if (resource.stableId == result.linkedResourceId) return true;
+            if (!ambiguous || resource.stableId != legacyId) return false;
+            const auto matches = [&](const char* key, const std::string& part) {
+                const auto it = resource.extensions.find(key);
+                return it != resource.extensions.end() && it->second == jsonStringValue(part);
+            };
+            return matches("frameProjectId", reference.frameProjectId)
+                && matches("frameId", reference.frameId) && matches("sampleId", reference.sampleId);
         });
     if (iterator == project.linkedResources.end()) {
         project.linkedResources.push_back({});
         iterator = std::prev(project.linkedResources.end());
     } else {
         result.updated = true;
+        result.linkedResourceId = iterator->stableId;
     }
     iterator->kind = "private-frame-sample";
     iterator->path = reference.sourcePath;
@@ -399,6 +431,7 @@ PinloomEntry makePinloomEntry(
     const QDir directory(artifactDirectory);
     const auto files = directory.entryInfoList(QDir::Files, QDir::Name);
     for (const auto& file : files) {
+        if (sameFilePath(file.absoluteFilePath(), manifestPath)) continue;
         QJsonObject artifact;
         artifact.insert(QStringLiteral("name"), file.fileName());
         artifact.insert(
@@ -411,11 +444,14 @@ PinloomEntry makePinloomEntry(
     QUrl uri(QStringLiteral("pinloom://archive"));
     QUrlQuery query;
     query.addQueryItem(QStringLiteral("source"), QStringLiteral("wave-workbench"));
-    query.addQueryItem(QStringLiteral("projectId"), qString(project.id));
-    query.addQueryItem(QStringLiteral("scenarioId"), qString(scenario.id));
-    query.addQueryItem(
-        QStringLiteral("manifest"),
-        QDir::fromNativeSeparators(QFileInfo(manifestPath).absoluteFilePath()));
+    // QUrlQuery accepts encoded values. Literal percent escapes in file names
+    // and stable IDs must survive exactly one decoding by the receiver.
+    const auto addLiteral = [&query](const QString& key, const QString& value) {
+        query.addQueryItem(key, QString::fromLatin1(QUrl::toPercentEncoding(value)));
+    };
+    addLiteral(QStringLiteral("projectId"), qString(project.id));
+    addLiteral(QStringLiteral("scenarioId"), qString(scenario.id));
+    addLiteral(QStringLiteral("manifest"), QDir::fromNativeSeparators(QFileInfo(manifestPath).absoluteFilePath()));
     uri.setQuery(query);
     root.insert(QStringLiteral("archiveUri"), uri.toString(QUrl::FullyEncoded));
     return {QJsonDocument(root).toJson(QJsonDocument::Indented), uri};

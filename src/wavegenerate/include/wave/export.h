@@ -55,10 +55,16 @@ struct ArtifactBundleResult {
     const Scenario& scenario,
     const ExportOptions& options = {});
 
+struct ImageOutputPaths {
+    QString svg;
+    QString png;
+};
+
 [[nodiscard]] bool writeArtifactBundleAtomic(
     const ArtifactBundle& artifacts,
     const QString& directory,
     const QString& baseName,
-    QString* error = nullptr);
+    QString* error = nullptr,
+    ImageOutputPaths* written = nullptr);
 
 } // namespace wave

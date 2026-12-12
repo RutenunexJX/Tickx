@@ -477,6 +477,27 @@ struct SnapshotOrigin {
     QString scope;
 };
 
+const QString snapshotSuffix = QStringLiteral(".autosave");
+const QString snapshotLockSuffix = QStringLiteral(".lock");
+
+// A second independent editor gets a sibling file while the normal draft is in use.
+QString primarySnapshotPath(const QString& path)
+{
+    static const QRegularExpression suffix(QStringLiteral("\\.[0-9a-f]{32}\\.autosave$"));
+    const auto match = suffix.match(path);
+    if (!match.hasMatch()) return path;
+    const auto base = path.left(match.capturedStart());
+    return base.endsWith(snapshotSuffix, Qt::CaseInsensitive) ? base : path;
+}
+
+std::unique_ptr<QLockFile> reserveSnapshot(const QString& path)
+{
+    auto lock = std::make_unique<QLockFile>(path + snapshotLockSuffix);
+    lock->setStaleLockTime(0);
+    if (!lock->tryLock()) return {};
+    return lock;
+}
+
 constexpr auto recoveryBaseKey = "_tickxDeskGridRecoveryV2";
 
 QJsonObject recoveryRecord(const Project& snapshot, const QString& scope)
@@ -489,7 +510,8 @@ QJsonObject recoveryRecord(const Project& snapshot, const QString& scope)
 
 SnapshotOrigin snapshotOrigin(const QString& loadedPath)
 {
-    if (sameProjectPath(loadedPath, untitledRecoveryPath())) return {};
+    const auto primary = primarySnapshotPath(loadedPath);
+    if (sameProjectPath(primary, untitledRecoveryPath())) return {};
     const QFileInfo snapshot(loadedPath);
     auto directory = snapshot.absoluteDir();
     const auto scope = directory.dirName();
@@ -499,7 +521,7 @@ SnapshotOrigin snapshotOrigin(const QString& loadedPath)
         if (directory.cdUp() && directory.dirName() == QStringLiteral(".tickx-recovery") && directory.cdUp())
             return {directory.filePath(snapshot.fileName().chopped(suffix.size())), scope};
     }
-    return {loadedPath.chopped(suffix.size()), {}};
+    return {primary.chopped(suffix.size()), {}};
 }
 
 
@@ -1081,9 +1103,7 @@ void MainWindow::applyPendingExternalProjectUpdate(const bool userRequested)
         && canvas_->hasLaneHeaderSelection();
     const auto cursorTick = canvas_ ? canvas_->cursorTick() : Tick{0};
     const auto visibleSpan = canvas_ ? canvas_->visibleTimeSpan() : Tick{0};
-    const auto horizontalScroll = canvas_
-        ? canvas_->horizontalScrollBar()->value()
-        : 0;
+    const auto visibleStart = canvas_ ? canvas_->visibleTimeRange().first : Tick{0};
     const auto verticalScroll = canvas_
         ? canvas_->verticalScrollBar()->value()
         : 0;
@@ -1189,12 +1209,17 @@ void MainWindow::applyPendingExternalProjectUpdate(const bool userRequested)
         0,
         this,
         [this,
-         horizontalScroll,
+         visibleStart,
+         visibleSpan,
          verticalScroll,
          focusedBefore,
          userRequested] {
             if (!canvas_) return;
-            canvas_->horizontalScrollBar()->setValue(horizontalScroll);
+            if (const auto* scenario = activeScenario(); scenario && visibleSpan > 0) {
+                const auto span = std::min(visibleSpan, scenario->duration);
+                const auto start = std::min(visibleStart, scenario->duration - span);
+                canvas_->setVisibleTimeRange(start, start + span);
+            }
             canvas_->verticalScrollBar()->setValue(verticalScroll);
             rememberActiveScenarioLocation();
             if (!userRequested
@@ -1233,43 +1258,57 @@ bool isDeskGridNodeKey(const QString& key)
     });
 }
 
-QString preferredProjectLoadPath(const QString& requestedPath, const QString& recoveryScope)
+QString preferredProjectLoadPath(const QString& requestedPath, const QString& recoveryScope,
+                                 std::unique_ptr<QLockFile>* reservation)
 {
     if (!recoveryScope.isEmpty() && !isDeskGridNodeKey(recoveryScope)) return {};
-    if (requestedPath.isEmpty()) {
-        const auto recoveryPath = scopedUntitledRecoveryPath(recoveryScope);
-        const QFileInfo recoveryInfo(recoveryPath);
-        return recoveryInfo.exists()
-                && recoveryInfo.isFile()
-                && loadProjectFile(recoveryPath).ok()
-            ? recoveryPath
-            : QString{};
+    const bool explicitDraft = requestedPath.endsWith(snapshotSuffix, Qt::CaseInsensitive);
+    const auto origin = explicitDraft ? snapshotOrigin(requestedPath) : SnapshotOrigin{requestedPath, recoveryScope};
+    const auto primary = autosavePathForProject(origin.projectPath, recoveryScope);
+    if (!recoveryScope.isEmpty()) {
+        if (explicitDraft && origin.scope == recoveryScope) return requestedPath;
+        return QFileInfo(primary).isFile() && loadProjectFile(primary).ok() ? primary : origin.projectPath;
     }
-    if (requestedPath.endsWith(
-            QStringLiteral(".autosave"),
-            Qt::CaseInsensitive)) {
-        const auto origin = snapshotOrigin(requestedPath);
-        return origin.scope == recoveryScope ? requestedPath : preferredProjectLoadPath(origin.projectPath, recoveryScope);
-    }
-    const auto recoveryPath = autosavePathForProject(requestedPath, recoveryScope);
-    const QFileInfo recoveryInfo(recoveryPath);
-    if (!recoveryInfo.exists() || !recoveryInfo.isFile()) return requestedPath;
 
-    const auto draft = loadProjectFile(recoveryPath);
-    if (!draft.ok()) return requestedPath;
-    const QFileInfo projectInfo(requestedPath);
-    if (recoveryScope.isEmpty() && projectInfo.exists()
-        && recoveryInfo.lastModified() <= projectInfo.lastModified()
-        && recoveryRecord(*draft.project, recoveryScope).isEmpty()) return requestedPath;
-    return recoveryPath;
+    const bool exact = explicitDraft && origin.scope.isEmpty();
+    QFileInfoList candidates;
+    if (exact) {
+        candidates << QFileInfo(requestedPath);
+    } else {
+        const QFileInfo base(primary);
+        if (base.isFile()) candidates << base;
+        const auto siblings = base.absoluteDir().entryInfoList(
+            {QStringLiteral("*.autosave.*.autosave")}, QDir::Files | QDir::Hidden);
+        for (const auto& file : siblings) {
+            if (sameProjectPath(primarySnapshotPath(file.filePath()), primary)) candidates << file;
+        }
+        std::stable_sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
+            return a.lastModified() > b.lastModified();
+        });
+    }
+    const QFileInfo original(origin.projectPath);
+    for (const auto& file : candidates) {
+        auto lock = reserveSnapshot(file.filePath());
+        if (!lock) continue;
+        const auto draft = loadProjectFile(file.filePath());
+        if (!draft.ok()) continue;
+        if (!exact && !origin.projectPath.isEmpty() && original.exists()
+            && file.lastModified() <= original.lastModified()
+            && recoveryRecord(*draft.project, {}).isEmpty()) continue;
+        if (reservation) *reservation = std::move(lock);
+        return file.filePath();
+    }
+    return origin.projectPath;
 }
 
 MainWindow::MainWindow(Project project, QString projectFile, QWidget* parent,
-    const std::optional<std::size_t> initialScenarioIndex, QString recoveryScope)
+    const std::optional<std::size_t> initialScenarioIndex, QString recoveryScope,
+    std::unique_ptr<QLockFile> reservation)
     : QMainWindow(parent)
     , project_(std::move(project))
     , projectFile_(std::move(projectFile))
     , recoveryScope_(std::move(recoveryScope))
+    , recoveryLock_(std::move(reservation))
 
 {
     ui::prepareWindow(this);
@@ -1278,6 +1317,7 @@ MainWindow::MainWindow(Project project, QString projectFile, QWidget* parent,
         Qt::CaseInsensitive);
     recoveryLoaded_ = recoveredSnapshot;
     if (recoveredSnapshot) {
+        if (recoveryScope_.isEmpty() && !recoveryLock_) recoveryLock_ = reserveSnapshot(projectFile_);
         projectFile_ = snapshotOrigin(projectFile_).projectPath;
         dirty_ = true;
     }
@@ -1520,6 +1560,7 @@ MainWindow::~MainWindow()
     // Child focus is cleared by QWidget after MainWindow's members/actions
     // have begun teardown. Do not run command-state callbacks at that point.
     disconnect(qApp, nullptr, this, nullptr);
+    settleAutosave();
 }
 
 const Project& MainWindow::project() const noexcept
@@ -1667,10 +1708,10 @@ void MainWindow::activateSignalFindMatch(
         return;
     }
 
-    const auto horizontalScroll = canvas_->horizontalScrollBar()->value();
+    const auto [start, end] = canvas_->visibleTimeRange();
     const auto cursor = canvas_->cursorTick();
     canvas_->revealLocation(laneId, cursor);
-    canvas_->horizontalScrollBar()->setValue(horizontalScroll);
+    canvas_->setVisibleTimeRange(start, end);
     signalFindMatchIndex_ = index;
     const auto position = tr("%1/%2").arg(index + 1).arg(matches.size());
     signalFindEdit_->setProperty("searchResultPosition", position);
@@ -2632,11 +2673,12 @@ QString MainWindow::synchronizeDirtyState()
     if (autosaveTimer_) autosaveTimer_->stop();
     ++autosaveGeneration_;
     autosavePending_ = false;
-    const auto snapshotPath = autosavePathForProject(projectFile_, recoveryScope_);
+    settleAutosave();
+    const auto snapshotPath = ownedRecoveryPath();
     if (snapshotPath.isEmpty()
-        || snapshotPath == autosaveInFlightPath_
         || !QFileInfo::exists(snapshotPath)
         || QFile::remove(snapshotPath)) {
+        recoveryLock_.reset();
         return {};
     }
     return snapshotPath;
@@ -2878,6 +2920,8 @@ void MainWindow::newProject()
     canvas_->clearDocumentContexts();
     project_ = std::move(replacement);
     activeScenarioIndex_ = 0;
+    settleAutosave();
+    recoveryLock_.reset();
     projectFile_.clear();
     loadedProjectRevision_ = {};
     recoveryLoaded_ = false;
@@ -4925,15 +4969,18 @@ void MainWindow::exportArtifacts()
     }
 
     QString writeError;
+    ImageOutputPaths written;
     if (!writeArtifactBundleAtomic(
             *result.artifacts,
             directory,
             scenarioImageBaseName(*scenario),
-            &writeError)) {
+            &writeError,
+            &written)) {
         ui::MessageBox::critical(this, tr("Export failed"), writeError);
         return;
     }
-    const auto message = tr("Saved SVG and PNG images to %1").arg(directory);
+    const auto message = tr("Saved %1 and %2 to %3").arg(
+        QFileInfo(written.svg).fileName(), QFileInfo(written.png).fileName(), directory);
     statusBar()->showMessage(message, 8'000);
     ui::notify(this, ui::Notice::Success, tr("Export complete"), message);
 }
@@ -5011,6 +5058,19 @@ void MainWindow::scheduleAutosave()
     autosaveTimer_->start(AutosaveDebounceMs);
 }
 
+QString MainWindow::ownedRecoveryPath() const
+{
+    if (!recoveryScope_.isEmpty()) return autosavePathForProject(projectFile_, recoveryScope_);
+    return recoveryLock_ ? recoveryLock_->fileName().chopped(snapshotLockSuffix.size()) : QString{};
+}
+
+void MainWindow::settleAutosave()
+{
+    if (autosaveInFlightPath_.isEmpty()) return;
+    autosaveWatcher_->waitForFinished();
+    autosaveInFlightPath_.clear();
+}
+
 void MainWindow::startAutosave()
 {
     if (!pendingQuickLaneId_.isEmpty()) {
@@ -5026,7 +5086,7 @@ void MainWindow::startAutosave()
     const auto generation = autosaveGeneration_;
     auto snapshot = project_;
     addRecoveryBaseRevision(snapshot);
-    const auto path = autosavePathForProject(projectFile_, recoveryScope_);
+    auto path = autosavePathForProject(projectFile_, recoveryScope_);
     if (path.isEmpty()) return;
     const auto directory = QFileInfo(path).absolutePath();
     if (!QDir().mkpath(directory)) {
@@ -5034,6 +5094,23 @@ void MainWindow::startAutosave()
             tr("Autosave recovery directory could not be created: %1").arg(directory),
             10'000);
         return;
+    }
+    if (recoveryScope_.isEmpty()) {
+        if (!recoveryLock_) {
+            auto primary = reserveSnapshot(path);
+            if (primary && !QFileInfo::exists(path)) {
+                recoveryLock_ = std::move(primary);
+            } else {
+                // Existing drafts, including ones left by a crashed editor, belong to their author.
+                path += QLatin1Char('.') + QUuid::createUuid().toString(QUuid::Id128) + snapshotSuffix;
+                recoveryLock_ = reserveSnapshot(path);
+                if (!recoveryLock_) {
+                    statusBar()->showMessage(tr("Cannot reserve a recovery snapshot: %1").arg(path), 10'000);
+                    return;
+                }
+            }
+        }
+        path = ownedRecoveryPath();
     }
     autosaveInFlightPath_ = path;
     const auto future = QtConcurrent::run(
@@ -5049,12 +5126,12 @@ void MainWindow::startAutosave()
 
 void MainWindow::finishAutosave()
 {
+    if (autosaveInFlightPath_.isEmpty()) return;
     const auto result = autosaveWatcher_->result();
     const auto path = std::exchange(autosaveInFlightPath_, QString{});
     const auto stale = result.first != autosaveGeneration_;
-    const auto explicitlyDiscarded = discardedAutosavePaths_.erase(path) > 0;
     if (stale) {
-        if ((explicitlyDiscarded || !dirty_)
+        if (!dirty_
             && !path.isEmpty()
             && QFileInfo::exists(path)
             && !QFile::remove(path)) {
@@ -5069,15 +5146,13 @@ void MainWindow::finishAutosave()
     } else {
         statusBar()->showMessage(tr("Autosaved recovery snapshot"), 3'000);
     }
-    if ((autosavePending_ || stale) && !explicitlyDiscarded) {
+    if (autosavePending_ || stale) {
         if (!pendingQuickLaneId_.isEmpty()) {
             autosavePending_ = dirty_;
             return;
         }
         autosavePending_ = false;
         if (dirty_) autosaveTimer_->start(0);
-    } else if (explicitlyDiscarded) {
-        autosavePending_ = false;
     }
 }
 
@@ -6745,8 +6820,9 @@ void MainWindow::updateWindowTitle()
 
 bool MainWindow::loadFromPath(const QString& path, const bool preferRecovery, QString* automationError, const QString& expectedSha256)
 {
-    const auto selectedPath = preferRecovery || path.endsWith(QStringLiteral(".autosave"), Qt::CaseInsensitive)
-        ? preferredProjectLoadPath(path, recoveryScope_)
+    std::unique_ptr<QLockFile> reservation;
+    const auto selectedPath = preferRecovery || path.endsWith(snapshotSuffix, Qt::CaseInsensitive)
+        ? preferredProjectLoadPath(path, recoveryScope_, &reservation)
         : path;
     QByteArray contents;
     const auto readRevision = projectFileRevision(selectedPath, &contents);
@@ -6766,6 +6842,10 @@ bool MainWindow::loadFromPath(const QString& path, const bool preferRecovery, QS
     ++autosaveGeneration_;
     autosavePending_ = false;
     canvas_->clearDocumentContexts();
+    settleAutosave();
+    if (!preferRecovery && dirty_ && sameProjectPath(path, projectFile_))
+        isolateAbandonedRecoverySnapshotsAfterReload();
+    recoveryLock_ = std::move(reservation);
     project_ = *result.project;
     const auto recoveredSnapshot = selectedPath.endsWith(
         QStringLiteral(".autosave"),
@@ -6813,7 +6893,7 @@ bool MainWindow::loadFromPath(const QString& path, const bool preferRecovery, QS
 
 bool MainWindow::writeToPath(const QString& path, QString* automationError)
 {
-    const auto previousProjectFile = projectFile_;
+    const auto previousSnapshot = ownedRecoveryPath();
     const auto overwritesLoadedProject = !projectFile_.isEmpty()
         && sameProjectPath(path, projectFile_);
     if (overwritesLoadedProject) {
@@ -6852,9 +6932,7 @@ bool MainWindow::writeToPath(const QString& path, QString* automationError)
             conflict.setEscapeButton(cancel);
             conflict.exec();
             if (conflict.clickedButton() == reload) {
-                if (loadFromPath(path, false)) {
-                    isolateAbandonedRecoverySnapshotsAfterReload();
-                }
+                loadFromPath(path, false);
                 return false;
             }
             if (conflict.clickedButton() == saveAs) {
@@ -6901,21 +6979,11 @@ bool MainWindow::writeToPath(const QString& path, QString* automationError)
     ++autosaveGeneration_;
     autosavePending_ = false;
 
+    settleAutosave();
     QString cleanupError;
-    const auto removeRecoverySnapshot = [this, &cleanupError](const QString& projectPath) {
-        const auto snapshotPath = autosavePathForProject(projectPath, recoveryScope_);
-        if (snapshotPath.isEmpty()
-            || !QFileInfo::exists(snapshotPath)
-            || QFile::remove(snapshotPath)) {
-            return;
-        }
-        if (!cleanupError.isEmpty()) cleanupError += QStringLiteral(", ");
-        cleanupError += snapshotPath;
-    };
-    removeRecoverySnapshot(path);
-    if (QString::compare(previousProjectFile, path, Qt::CaseInsensitive) != 0) {
-        removeRecoverySnapshot(previousProjectFile);
-    }
+    if (!previousSnapshot.isEmpty() && QFileInfo::exists(previousSnapshot)
+        && !QFile::remove(previousSnapshot)) cleanupError = previousSnapshot;
+    recoveryLock_.reset();
 
     updateWindowTitle();
     if (cleanupError.isEmpty()) {
@@ -6931,7 +6999,8 @@ bool MainWindow::writeToPath(const QString& path, QString* automationError)
 
 void MainWindow::isolateAbandonedRecoverySnapshotsAfterReload()
 {
-    const auto snapshotPath = autosavePathForProject(projectFile_, recoveryScope_);
+    settleAutosave();
+    const auto snapshotPath = ownedRecoveryPath();
     if (snapshotPath.isEmpty() || !QFileInfo::exists(snapshotPath)) return;
 
     const auto timestamp = QDateTime::currentDateTimeUtc().toString(
@@ -6963,29 +7032,18 @@ bool MainWindow::discardRecoverySnapshots()
     ++autosaveGeneration_;
     autosavePending_ = false;
 
-    std::set<QString> paths;
-    const auto currentPath = autosavePathForProject(projectFile_, recoveryScope_);
-    if (!currentPath.isEmpty()) paths.insert(currentPath);
-    const auto inFlightPath = autosaveInFlightPath_;
-    if (!inFlightPath.isEmpty()) {
-        paths.insert(inFlightPath);
-        discardedAutosavePaths_.insert(inFlightPath);
-        if (autosaveWatcher_) autosaveWatcher_->waitForFinished();
+    settleAutosave();
+    const auto path = ownedRecoveryPath();
+    if (path.isEmpty() || !QFileInfo::exists(path) || QFile::remove(path)) {
+        recoveryLock_.reset();
+        return true;
     }
-
-    QStringList failures;
-    for (const auto& path : paths) {
-        if (QFileInfo::exists(path) && !QFile::remove(path)) failures.push_back(path);
-    }
-    if (failures.isEmpty()) return true;
-
-    if (!inFlightPath.isEmpty()) discardedAutosavePaths_.erase(inFlightPath);
     scheduleAutosave();
     ui::MessageBox::warning(
         this,
         tr("Cannot discard recovery snapshot"),
         tr("The unsaved changes remain open because these recovery snapshots could not be removed:\n%1")
-            .arg(failures.join(QLatin1Char('\n'))));
+            .arg(path));
     return false;
 }
 

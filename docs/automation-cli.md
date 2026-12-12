@@ -508,7 +508,8 @@ Marker 名称与几何问题使用同一门禁；普通 `update-marker` 只要�
 同批次前面已经完成的编辑也会在拒绝时整体回滚。
 
 `set-range.assignments` 是非空数组，每项包含 `laneId` 和 `value`；所有值先验证，再由一个
-领域命令提交。`assert-value` 使用 `atTick` 或 `at`，适合在修改前声明“此处仍应为 0/1/总线值”
+领域命令提交。目标区间已完整覆盖且值相同时，`set-range` 保留原片段 ID 和扩展字段，
+包括已有帧链接。批量赋值时逐个信号判断。`assert-value` 使用 `atTick` 或 `at`，适合在修改前声明“此处仍应为 0/1/总线值”
 之类的内容前置条件，也可放在写入后作为同批次后置条件。断言失败时，位于它之前的 operation
 也不会留下部分结果。
 
@@ -990,12 +991,12 @@ Get-Content .\operations.json -Raw |
 
 `--expect-sha256` 在加载前检查源版本；同路径写入还会在保存前再次检查，文件被其他进程
 修改时返回 `source-conflict`。写入使用临时文件和原子替换。无效果的 `--in-place`
-批次不会重写文件。
+批次不会重写文件或创建备份。仅执行 `assert-value` 时保留原文件的事件顺序和字节内容。
 
 `--backup` 仅用于 `--in-place`。它在替换前保存原始字节，自动路径为
 `<project-name>.backup-<sourceSha 前 12 位>.wave.json`；也可使用 `--backup=PATH`。已存在且内容
 相同的备份会复用，内容不同则返回 `backup-conflict`，源工程不会被写入。`--output` 不允许
-指向源工程；替换源文件必须显式使用 `--in-place`，避免误把普通输出当成不可恢复覆盖。
+指向源工程或操作清单，备份路径也受相同限制。替换源工程必须显式使用 `--in-place`。
 
 `apply` 的 warning 不阻止输出；error 受上述非退化门禁约束。operation 本身的语法、范围、
 类型、依赖和模型不变量始终是硬性约束。损坏工程可按

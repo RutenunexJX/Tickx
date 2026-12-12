@@ -48,7 +48,9 @@
   .\examples\handshake\project.wave.json .\workspace-manifest.json
 ```
 
-`generate` 只更新对应场景的 SVG 和 PNG，导出目录可以包含其他文件。已有脚本仍可传入 `--images-only`。
+`generate` 只更新对应场景的 SVG 和 PNG，导出目录可以包含其他文件。
+成功后可从 `SVG:` 和 `PNG:` 两行读取实际文件的绝对路径，包括场景名清洗后重名时分配的后缀。
+已有脚本仍可传入 `--images-only`。
 
 既有脚本仍可直接调用 `wave-generate.exe` 和 `wave-bridge.exe`。
 完整参数、JSON 字段、选择器和退出码见 [automation-cli.md](automation-cli.md)。

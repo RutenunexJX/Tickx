@@ -23,6 +23,7 @@ struct ProjectLoadResult {
 [[nodiscard]] ProjectLoadResult deserializeProject(const QByteArray& data);
 
 [[nodiscard]] ProjectLoadResult loadProjectFile(const QString& filePath);
+[[nodiscard]] bool sameFilePath(const QString& left, const QString& right);
 [[nodiscard]] bool saveProjectFileAtomic(
     const Project& project,
     const QString& filePath,

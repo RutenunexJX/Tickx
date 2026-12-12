@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 namespace {
@@ -343,6 +344,39 @@ private slots:
         QVERIFY(loaded.ok());
         QCOMPARE(loaded.project->scenarios.front(), after);
         savePreview(f.canvas, QStringLiteral("bit-toggle-no-phantom-edge"));
+    }
+
+    void longTimelineFitAndPosition()
+    {
+        using wave::Tick;
+        for (Tick duration : {Tick{1'000'000'000'000}, Tick{8'000'000'000'000'000},
+                              std::numeric_limits<Tick>::max()}) {
+            Fixture f;
+            auto& canvas = f.canvas;
+            auto& scenario = f.project.scenarios.front();
+            scenario.duration = duration;
+            canvas.resize(1000, 540);
+            canvas.setDocument(&f.project, &scenario, &f.commands);
+            canvas.show();
+            QCoreApplication::processEvents();
+            canvas.fitScenario();
+            QCoreApplication::processEvents();
+            QCOMPARE(canvas.visibleTimeRange(), std::make_pair(Tick{0}, duration));
+            for (Tick span : {Tick{10'000}, Tick{100'000'000}}) {
+                for (Tick start : {Tick{20'000}, duration / 2, duration - span}) {
+                    QVERIFY(canvas.setVisibleTimeRange(start, start + span));
+                    QCoreApplication::processEvents();
+                    QCOMPARE(canvas.visibleTimeRange(), std::make_pair(start, start + span));
+                    canvas.horizontalScrollBar()->setValue(canvas.horizontalScrollBar()->maximum());
+                    QCOMPARE(canvas.visibleTimeRange().second, duration);
+                }
+            }
+            canvas.revealLocation("bit", duration / 2);
+            const auto [left, right] = canvas.visibleTimeRange();
+            QVERIFY(left <= duration / 2 && right >= duration / 2);
+            canvas.fitScenario();
+            QCOMPARE(canvas.visibleTimeRange(), std::make_pair(Tick{0}, duration));
+        }
     }
 
     void bitEventSynchronizationPreservesRealEdgesAndExplicitActions()

@@ -61,6 +61,7 @@
 #include <QStatusBar>
 #include <QStringList>
 #include <QTimer>
+#include <QTemporaryDir>
 #include <QToolBar>
 #include <QToolButton>
 #include <QUrl>
@@ -386,10 +387,11 @@ int main(int argc, char* argv[])
         settings.clear();
         settings.sync();
     }
+    std::unique_ptr<QLockFile> recoveryReservation;
     if (projectPath.isEmpty()
         && uriText.isEmpty()
         && !automationMode) {
-        projectPath = wave::preferredProjectLoadPath({}, deskGridNode);
+        projectPath = wave::preferredProjectLoadPath({}, deskGridNode, &recoveryReservation);
     }
     auto project = wave::makeDemonstrationProject();
     if (fileConflictSmoke) {
@@ -438,7 +440,8 @@ int main(int argc, char* argv[])
         project.scenarios.push_back(std::move(scenario));
     }
     if (!projectPath.isEmpty()) {
-        projectPath = wave::preferredProjectLoadPath(projectPath, deskGridNode);
+        if (!recoveryReservation)
+            projectPath = wave::preferredProjectLoadPath(projectPath, deskGridNode, &recoveryReservation);
         const auto loadResult = wave::loadProjectFile(projectPath);
         if (!loadResult.ok()) {
 #ifdef Q_OS_WIN
@@ -697,7 +700,8 @@ int main(int argc, char* argv[])
         autosaveSmokePath.isEmpty() ? projectPath : autosaveSmokePath,
         nullptr,
         initialScenarioIndex,
-        deskGridNode);
+        deskGridNode,
+        std::move(recoveryReservation));
 #ifdef Q_OS_WIN
     std::unique_ptr<wave::DeskGridSession> deskGridSession;
     if (!deskGridEndpoint.isEmpty()) deskGridSession = std::make_unique<wave::DeskGridSession>(window, deskGridEndpoint);
@@ -1131,14 +1135,12 @@ int main(int argc, char* argv[])
                 }
                 const auto snapshotPath =
                     fileConflictSmokePath + QStringLiteral(".autosave");
-                if (!wave::saveProjectFileAtomic(
-                        localSnapshot,
-                        snapshotPath,
-                        &writeError)) {
-                    fail(QStringLiteral("Cannot write newer local recovery L: %1")
-                             .arg(writeError));
+                auto* writer = window.findChild<QFutureWatcherBase*>("AutosaveWatcher");
+                if (!writer || !QMetaObject::invokeMethod(&window, "startAutosave", Qt::DirectConnection)) {
+                    fail(QStringLiteral("Cannot start local recovery L"));
                     return;
                 }
+                writer->waitForFinished();
                 QFile snapshotFile(snapshotPath);
                 const auto newerThanExternal =
                     QFileInfo(fileConflictSmokePath).lastModified().addSecs(2);
@@ -1152,9 +1154,9 @@ int main(int argc, char* argv[])
                 }
                 snapshotFile.close();
                 if (wave::preferredProjectLoadPath(fileConflictSmokePath)
-                    != snapshotPath) {
+                    != fileConflictSmokePath) {
                     fail(QStringLiteral(
-                        "File-conflict fixture did not establish a preferred recovery"));
+                        "Another editor could read a live recovery snapshot"));
                     return;
                 }
 
@@ -2986,9 +2988,20 @@ int main(int argc, char* argv[])
             autosaveWait.exec();
             autosavePoll.stop();
 
+            QTemporaryDir recoveryCopy;
+            if (!wave::preferredProjectLoadPath({}).isEmpty() || !recoveryCopy.isValid()) {
+                fail(QStringLiteral("Untitled recovery was not isolated from another editor"));
+                return;
+            }
+            qputenv("WAVEWORKBENCH_RECOVERY_DIR", recoveryCopy.path().toUtf8());
+            const auto copiedPath = wave::untitledRecoveryPath();
+            if (!QFile::copy(recoveryPath, copiedPath)) {
+                fail(QStringLiteral("Could not prepare the closed editor's recovery fixture"));
+                return;
+            }
             const auto selectedPath = wave::preferredProjectLoadPath({});
             const auto recoveryLoad = wave::loadProjectFile(selectedPath);
-            if (selectedPath != recoveryPath
+            if (selectedPath != copiedPath
                 || !recoveryLoad.ok()
                 || recoveryLoad.project->scenarios.front().duration != 300'000) {
                 fail(QStringLiteral(
@@ -3038,7 +3051,7 @@ int main(int argc, char* argv[])
             }
             QCoreApplication::processEvents();
             if (!saveAsPresented
-                || !QFileInfo::exists(recoveryPath)
+                || !QFileInfo::exists(copiedPath)
                 || recoveredState->property("saveStateText").toString()
                     != QStringLiteral("Recovery loaded · Save required")) {
                 fail(QStringLiteral(
@@ -3071,7 +3084,7 @@ int main(int argc, char* argv[])
             auto* discardedState = &recoveredWindow;
             if (!discardHandled
                 || QApplication::activeModalWidget()
-                || QFileInfo::exists(recoveryPath)
+                || QFileInfo::exists(copiedPath)
                 || !wave::preferredProjectLoadPath({}).isEmpty()
                 || !discardedState
                 || discardedState->property("saveStateText").toString() != QStringLiteral("Not saved")

@@ -481,9 +481,10 @@ bool writeArtifactBundleAtomic(
     const ArtifactBundle& artifacts,
     const QString& directory,
     const QString& baseName,
-    QString* error)
+    QString* error,
+    ImageOutputPaths* written)
 {
-    return detail::writeImagePair(artifacts, directory, baseName, error);
+    return detail::writeImagePair(artifacts, directory, baseName, error, {}, written);
 }
 
 } // namespace wave

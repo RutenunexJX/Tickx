@@ -737,6 +737,15 @@ add_test(
             -P "${CMAKE_SOURCE_DIR}/tests/cli_scenario_selection_contract_smoke.cmake"
 )
 add_test(
+    NAME wave-cli-file-safety-smoke
+    COMMAND "${CMAKE_COMMAND}"
+            "-DCLI=$<TARGET_FILE:wave-cli>"
+            "-DBRIDGE=$<TARGET_FILE:wave-bridge>"
+            "-DSOURCE=${CMAKE_SOURCE_DIR}/examples/handshake"
+            "-DOUTPUT=${CMAKE_BINARY_DIR}/cli-file-safety"
+            -P "${CMAKE_SOURCE_DIR}/tests/cli_file_safety_smoke.cmake"
+)
+add_test(
     NAME wave-cli-compatibility-dispatch-smoke
     COMMAND "${CMAKE_COMMAND}"
             "-DWAVE_CLI=$<TARGET_FILE:wave-cli>"
@@ -836,6 +845,7 @@ set_tests_properties(
     wave-cli-lane-group-repair-contract-smoke
     wave-cli-relation-clock-repair-contract-smoke
     wave-cli-scenario-selection-contract-smoke
+    wave-cli-file-safety-smoke
     wave-cli-compatibility-dispatch-smoke
     wave-portable-install-contract-smoke
     PROPERTIES
@@ -875,6 +885,7 @@ set_tests_properties(
     wave-cli-lane-group-repair-contract-smoke
     wave-cli-relation-clock-repair-contract-smoke
     wave-cli-scenario-selection-contract-smoke
+    wave-cli-file-safety-smoke
     wave-cli-compatibility-dispatch-smoke
     wave-portable-install-contract-smoke
     PROPERTIES

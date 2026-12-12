@@ -44,6 +44,7 @@ struct SignalImportResult {
     std::size_t added{0};
     std::size_t existing{0};
     QStringList diagnostics;
+    QStringList errors;
 };
 
 struct FrameSampleReference {

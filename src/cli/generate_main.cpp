@@ -98,16 +98,20 @@ int main(int argc, char* argv[])
     }
 
     QString writeError;
+    wave::ImageOutputPaths written;
     if (!wave::writeArtifactBundleAtomic(
             *result.artifacts,
             outputDirectory,
             baseName,
-            &writeError)) {
+            &writeError,
+            &written)) {
         std::cerr << writeError.toStdString() << '\n';
         return 4;
     }
     std::cout << "Exported SVG and PNG images for "
               << scenario.name << " (" << scenario.id << ") in "
-              << QDir(outputDirectory).absolutePath().toStdString() << '\n';
+              << QDir(outputDirectory).absolutePath().toStdString() << '\n'
+              << "SVG: " << written.svg.toStdString() << '\n'
+              << "PNG: " << written.png.toStdString() << '\n';
     return 0;
 }

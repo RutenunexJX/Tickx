@@ -336,17 +336,6 @@ bool writeBytesAtomic(
     return true;
 }
 
-bool samePath(const QString& left, const QString& right)
-{
-    const auto absoluteLeft = QFileInfo(left).absoluteFilePath();
-    const auto absoluteRight = QFileInfo(right).absoluteFilePath();
-#ifdef Q_OS_WIN
-    return absoluteLeft.compare(absoluteRight, Qt::CaseInsensitive) == 0;
-#else
-    return absoluteLeft == absoluteRight;
-#endif
-}
-
 bool readOperations(
     const QString& path,
     QByteArray& bytes,
@@ -2699,7 +2688,7 @@ int runApply(const QStringList& arguments)
             : QFileInfo(outputArgument).absoluteFilePath();
     if (!inPlace
         && !outputPath.isEmpty()
-        && samePath(outputPath, projectPath)) {
+        && wave::sameFilePath(outputPath, projectPath)) {
         return fail(
             QStringLiteral("apply"),
             QStringLiteral("usage"),
@@ -2707,6 +2696,12 @@ int runApply(const QStringList& arguments)
                 "--output must differ from the source project; use --in-place for replacement."),
             UsageError,
             options.pretty);
+    }
+    const auto operationsPath = operationsArgument == QStringLiteral("-") ? QString{} : operationsArgument;
+    if (wave::sameFilePath(outputPath, operationsPath)) {
+        return fail(QStringLiteral("apply"), QStringLiteral("usage"),
+                    QStringLiteral("Output must differ from the operations file."),
+                    UsageError, options.pretty);
     }
     auto automaticBackupPath = projectPath;
     if (automaticBackupPath.endsWith(
@@ -2722,14 +2717,8 @@ int runApply(const QStringList& arguments)
             : QFileInfo(backupArgument).absoluteFilePath();
     if (!backupPath.isEmpty()) {
         const auto absoluteBackup = QFileInfo(backupPath).absoluteFilePath();
-        const auto absoluteProject = QFileInfo(projectPath).absoluteFilePath();
-        const auto absoluteOperations =
-            operationsArgument == QStringLiteral("-")
-            ? QString{}
-            : QFileInfo(operationsArgument).absoluteFilePath();
-        if (samePath(absoluteBackup, absoluteProject)
-            || (!absoluteOperations.isEmpty()
-                && samePath(absoluteBackup, absoluteOperations))) {
+        if (wave::sameFilePath(absoluteBackup, projectPath)
+            || wave::sameFilePath(absoluteBackup, operationsPath)) {
             return fail(
                 QStringLiteral("apply"),
                 QStringLiteral("usage"),
@@ -2744,8 +2733,7 @@ int runApply(const QStringList& arguments)
     bool backupWritten = false;
     bool backupAvailable = false;
     if (!dryRun) {
-        const auto sameTarget =
-            samePath(outputPath, projectPath);
+        const auto sameTarget = inPlace;
         if (sameTarget) {
             QByteArray currentBytes;
             if (!readFile(projectPath, currentBytes, error)) {

@@ -59,6 +59,9 @@ struct ValidationIssue {
     [[nodiscard]] bool operator==(const ValidationIssue&) const = default;
 };
 
+[[nodiscard]] std::optional<ValidationIssue> validateLaneClock(
+    const Project& project, const Lane& lane);
+
 [[nodiscard]] std::vector<ValidationIssue> validateScenario(
     const Project& project,
     const Scenario& scenario);

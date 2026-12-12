@@ -300,8 +300,10 @@ bool commit(const QDir& journal, const QString& extension, const QString& target
 } // namespace
 
 bool writeImagePair(const ArtifactBundle& artifacts, const QString& directory, const QString& baseName,
-                    QString* error, const std::function<void(CommittedImage)>& afterCommit)
+                    QString* error, const std::function<void(CommittedImage)>& afterCommit,
+                    ImageOutputPaths* written)
 {
+    if (written) *written = {};
     QString localMessage;
     QString& message = error ? *error : localMessage;
     message.clear();
@@ -324,7 +326,9 @@ bool writeImagePair(const ArtifactBundle& artifacts, const QString& directory, c
         if (matches(svg, record.next.svg, message) && matches(png, record.previous.png, message)
             && commit(journal, "png", png, message)) {
             if (afterCommit) afterCommit(CommittedImage::Png);
-            return retireRecord(journal, message);
+            if (!retireRecord(journal, message)) return false;
+            if (written) *written = {svg, png};
+            return true;
         }
     }
     QString recoveryError;

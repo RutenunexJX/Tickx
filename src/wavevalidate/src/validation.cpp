@@ -47,10 +47,9 @@ void appendUndefinedRegions(
     }
 }
 
-void appendLaneClockIssue(
-    const Project& project,
-    const Lane& lane,
-    std::vector<ValidationIssue>& issues)
+} // namespace
+
+std::optional<ValidationIssue> validateLaneClock(const Project& project, const Lane& lane)
 {
     const auto clockMatches =
         lane.clockDomainId.empty()
@@ -78,7 +77,7 @@ void appendLaneClockIssue(
     if (!invalidGroupReference
         && !invalidClockReference
         && !invalidOptionalReference) {
-        return;
+        return std::nullopt;
     }
 
     std::string message;
@@ -95,7 +94,7 @@ void appendLaneClockIssue(
         message =
             "Lane ClockDomain ID is ambiguous";
     }
-    issues.push_back({
+    return ValidationIssue{
         ValidationCode::LaneClockDomainInvalid,
         Severity::Error,
         std::move(message),
@@ -103,8 +102,10 @@ void appendLaneClockIssue(
         0,
         {},
         {},
-    });
+    };
 }
+
+namespace {
 
 void appendLaneGroupIssue(
     const IdIndex<Lane>& lanes,
@@ -624,8 +625,8 @@ std::vector<ValidationIssue> validateScenario(
     const IdIndex<Event> events(scenario.events);
 
     for (const auto& lane : scenario.lanes) {
-        appendLaneClockIssue(
-            project, lane, issues);
+        if (auto issue = validateLaneClock(project, lane))
+            issues.push_back(std::move(*issue));
         appendLaneGroupIssue(
             lanes, lane, issues);
         appendUndefinedRegions(scenario, lane, issues);

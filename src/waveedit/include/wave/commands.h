@@ -305,7 +305,8 @@ private:
 struct LaneRangeAssignment {
     std::string laneId;
     std::string value;
-    JsonExtensions extensions;
+    // A value-only assignment leaves metadata on an already matching range intact.
+    std::optional<JsonExtensions> extensions;
 };
 
 class SetLaneRangesCommand final : public EditCommand {

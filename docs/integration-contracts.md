@@ -32,7 +32,8 @@ wave-bridge describe project.wave.json workspace.json
 ```
 
 `workspace.json` 包含 Project/Scenario 稳定 ID、整数 `durationTick`、signal 定义和可调用
-命令模板。接入方可在指定 workspace 调用：
+命令模板。所有 `wave-bridge` 命令的输出必须与输入工程及输入清单指向不同的文件。
+路径冲突时返回 2，保留原文件。接入方可在指定 workspace 调用：
 
 ```powershell
 wave-generate project.wave.json <workspace> --scenario=<稳定 ID 或唯一名称>
@@ -71,6 +72,9 @@ wave-bridge import-signals project.wave.json signals.json output.wave.json `
 已有稳定 ID 不重复创建。若已有 lane 的 kind/width 冲突，则保留 Tickx 中的定义并
 输出诊断。多 Scenario 工程必须显式选择；单 Scenario 工程可省略。选择失败发生在读取
 `signals.json` 和写出工程之前。命令始终写到显式输出工程，不覆盖输入文件。
+新增 Clock 必须引用唯一存在的时钟域，Group 不允许指定时钟域，其他信号可省略时钟域。
+新增信号违反这些约束时，整批导入返回 2，报告 `lane-clock-domain-invalid` 和信号 ID，
+保留已有输出。工程中原有的时钟域错误可另行修复。
 
 ## Private Frame Workbench
 
@@ -99,7 +103,8 @@ wave-bridge link-frame project.wave.json frame-reference.json output.wave.json
 后三个目标字段可全部省略；若提供则必须同时提供。目标必须是 Transaction lane 中的
 Segment。目标失效时，资源仍以
 `frameProjectId/frameId/sampleId`、encoded bytes、hash 和 summary 保留，并输出
-unresolved 诊断。
+unresolved 诊断。三个 ID 均不含 `/` 时沿用原键。含 `/` 时，新键使用 `frame:` 前缀和三个
+按组件百分号编码、以冒号分隔的 ID。旧链接按保存的三个 ID 匹配，更新时保留原键及引用。
 
 ## Pinloom
 
@@ -110,6 +115,8 @@ wave-bridge pinloom-entry project.wave.json exports pinloom-entry.json `
 
 输出包含 Project/Scenario 稳定 ID、工程路径、导出文件清单、字节数及
 `pinloom://archive?...` URI。`pinloom-entry` 写入归档条目并输出 URI，由调用方决定何时打开。
+产物列表排除本次写出的归档条目。URI 的 `manifest`、`projectId` 和 `scenarioId` 按字面值编码，
+接收方只需解码一次，文件名中的空格和字面量 `%20` 对应不同路径。
 多 Scenario 工程必须显式选择场景，单 Scenario 工程可省略选择器。成功输出包含场景名称与稳定 ID。
 
 ## Tickx URI
@@ -134,6 +141,8 @@ Segment 或时间范围。URI 中有效的显式 `lane`/`tick` 在该恢复之�
 保留最终 lane/tick/跨度，Untitled 工程和未提交快速新增 Lane 不产生持久身份。加载
 `<project>.autosave` 时按 `<project>` 的正式路径查找该位置，使恢复数据和最后安全视图同时
 生效，但仍不恢复范围、Segment 或可被 Delete 直接修改的目标。
+独立窗口仅清理自己持有的草稿。多个窗口同时编辑同一工程或未命名文档时，
+其余草稿使用带唯一后缀的同目录文件。重开时优先恢复最近更新且未被其他窗口占用的有效草稿。
 等价的命令行形式为
 
 ```powershell

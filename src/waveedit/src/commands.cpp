@@ -205,14 +205,14 @@ bool rangeAlreadyEquals(
     const Tick start,
     const Tick end,
     const std::string_view value,
-    const JsonExtensions& extensions)
+    const JsonExtensions* extensions)
 {
     auto coveredUntil = start;
     for (const auto& segment : lane.segments) {
         if (segment.end <= coveredUntil) continue;
         if (segment.start > coveredUntil
             || segment.value != value
-            || segment.extensions != extensions) {
+            || (extensions && segment.extensions != *extensions)) {
             return false;
         }
         coveredUntil = std::min(end, segment.end);
@@ -967,7 +967,7 @@ void SetLaneRangeCommand::redo()
         throw std::runtime_error("lane was removed before command execution");
     }
     if (!initialized_) {
-        if (rangeAlreadyEquals(*lane, start_, end_, value_, extensions_)) {
+        if (rangeAlreadyEquals(*lane, start_, end_, value_, &extensions_)) {
             after_ = before_;
             eventsAfter_ = eventsBefore_;
             relationsAfter_ = relationsBefore_;
@@ -1074,7 +1074,7 @@ SetLaneSequenceCommand::SetLaneSequenceCommand(
                 step.start,
                 step.end,
                 step.value,
-                step.extensions)) {
+                &step.extensions)) {
             continue;
         }
         setSegmentRange(
@@ -1201,7 +1201,7 @@ SetLaneSequencesCommand::SetLaneSequencesCommand(
                     step.start,
                     step.end,
                     step.value,
-                    step.extensions)) {
+                    &step.extensions)) {
                 continue;
             }
             setSegmentRange(
@@ -1298,7 +1298,7 @@ void SetLaneRangesCommand::redo()
                 start_,
                 end_,
                 assignment.value,
-                assignment.extensions)) {
+                assignment.extensions ? &*assignment.extensions : nullptr)) {
             continue;
         }
         setSegmentRange(
@@ -1307,7 +1307,7 @@ void SetLaneRangesCommand::redo()
             end_,
             assignment.value,
             {},
-            assignment.extensions);
+            assignment.extensions.value_or(JsonExtensions{}));
         if (lane->kind == LaneKind::Bit
             || lane->kind == LaneKind::Bus
             || lane->kind == LaneKind::Enum) {
@@ -1577,7 +1577,7 @@ void CopySegmentCommand::redo()
     snapshotRedo(*scenario_, before_, after_, [this] {
         auto* lane = findLane(*scenario_, laneId_);
         if (!lane) throw std::runtime_error("lane was removed before segment copy");
-        if (rangeAlreadyEquals(*lane, start_, end_, value_, extensions_)) return;
+        if (rangeAlreadyEquals(*lane, start_, end_, value_, &extensions_)) return;
         setSegmentRange(*lane, start_, end_, value_, {}, extensions_);
         if (lane->kind == LaneKind::Bit
             || lane->kind == LaneKind::Bus
@@ -3505,20 +3505,8 @@ void TransferRangeCommand::redo()
                 start,
                 end,
                 relative.value,
-                std::move(segmentId));
-            if (!relative.extensions.empty()) {
-                const auto transferred = std::find_if(
-                    lane->segments.begin(),
-                    lane->segments.end(),
-                    [start, end, &relative](const Segment& segment) {
-                        return segment.start <= start
-                            && segment.end >= end
-                            && segment.value == relative.value;
-                    });
-                if (transferred != lane->segments.end()) {
-                    transferred->extensions = relative.extensions;
-                }
-            }
+                std::move(segmentId),
+                relative.extensions);
         }
     }
     for (const auto& laneId : affectedLaneIds) {
@@ -3605,18 +3593,8 @@ void PasteRangeCommand::redo()
                 start,
                 end,
                 relative.value,
-                makeStableId("segment"));
-            if (!relative.extensions.empty()) {
-                const auto pasted = std::find_if(
-                    lane->segments.begin(),
-                    lane->segments.end(),
-                    [start, end, &relative](const Segment& segment) {
-                        return segment.start <= start
-                            && segment.end >= end
-                            && segment.value == relative.value;
-                    });
-                if (pasted != lane->segments.end()) pasted->extensions = relative.extensions;
-            }
+                makeStableId("segment"),
+                relative.extensions);
         }
         if (lane->kind == LaneKind::Bit
             || lane->kind == LaneKind::Bus

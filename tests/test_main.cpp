@@ -3351,6 +3351,64 @@ void testDirectSegmentEditingCommands()
     expect(stack.redo(), "multi-beat toggle redo failed");
 }
 
+void testRangeTransferMetadataBoundaries()
+{
+    using wave::Segment;
+    const Segment source{"source", 80, 155, "WRITE",
+        {{"linkedResourceStableId", R"("frame/sample/1")"}, {"extra", R"({"n":2})"}}};
+    const Segment left{"left", 0, 5, "WRITE", {}};
+    const Segment right{"right", 15, 19, "WRITE", {}};
+    auto clipped = source;
+    clipped.id.clear();
+    clipped.start = 0;
+    clipped.end = 10;
+    enum class Action { Copy, Move, Paste };
+    for (const auto action : {Action::Copy, Action::Move, Action::Paste}) {
+        for (const bool crossLane : {false, true}) {
+            for (const auto& neighbors : {std::vector{left}, std::vector{right}, std::vector{left, right}}) {
+                wave::Scenario scenario;
+                scenario.duration = 200;
+                wave::Lane lane;
+                lane.id = "origin";
+                lane.kind = wave::LaneKind::Transaction;
+                scenario.lanes.push_back(lane);
+                if (crossLane) {
+                    lane.id = "target";
+                    scenario.lanes.push_back(lane);
+                }
+                scenario.lanes.back().segments = neighbors;
+                scenario.lanes.front().segments.push_back(source);
+                const auto before = scenario;
+                const std::vector<wave::CopiedLaneRange> ranges{{lane.id, {clipped}, "origin"}};
+                wave::CommandStack stack;
+                if (action == Action::Paste) {
+                    stack.execute(std::make_unique<wave::PasteRangeCommand>(scenario, ranges, 5, 10));
+                } else {
+                    const auto mode = action == Action::Copy ? wave::RangeTransferMode::Copy
+                                                             : wave::RangeTransferMode::Move;
+                    stack.execute(std::make_unique<wave::TransferRangeCommand>(
+                        scenario, ranges, 80, 5, 10, mode));
+                }
+                const auto& segments = scenario.lanes.back().segments;
+                for (const auto& neighbor : neighbors)
+                    expect(std::find(segments.begin(), segments.end(), neighbor) != segments.end(),
+                           "range operation changed a neighboring segment");
+                const auto target = std::find_if(segments.begin(), segments.end(),
+                    [](const Segment& item) { return item.start == 5 && item.end == 15; });
+                expect(target != segments.end() && target->value == source.value
+                       && target->extensions == source.extensions && target->id != source.id,
+                       "range operation lost the copied metadata or reused the source identity");
+                auto remainder = source;
+                if (action == Action::Move) remainder.start = 90;
+                expectEqual(scenario.lanes.front().segments.back(), remainder, "source remainder changed");
+                const auto after = scenario;
+                expect(stack.undo() && scenario == before, "metadata boundary undo failed");
+                expect(stack.redo() && scenario == after, "metadata boundary redo failed");
+            }
+        }
+    }
+}
+
 void testMultiLanePasteCommand()
 {
     auto project = wave::makeDemonstrationProject();
@@ -4735,6 +4793,25 @@ void testCrossApplicationContracts()
         QDir(artifacts.path()).filePath(QStringLiteral("entry.json")));
     expect(QJsonDocument::fromJson(entry.document).isObject(), "Pinloom entry JSON is invalid");
     expectEqual(entry.archiveUri.scheme(), QStringLiteral("pinloom"), "Pinloom URI scheme is incorrect");
+    auto escaped = frameProject;
+    escaped.id = "project%2Fkey%4A";
+    escaped.scenarios.front().id = "lane%25+%2B";
+    QString previousUri;
+    for (const auto* name : {"summary-board plain.json", "summary-board%20plain.json",
+                             "a%2Fb%2B%25%4A+#&=.json"}) {
+        const auto target = QDir(artifacts.path()).absoluteFilePath(QString::fromLatin1(name));
+        const auto archive = wave::makePinloomEntry(
+            escaped, escaped.scenarios.front(), "project.wave.json", artifacts.path(), target);
+        const auto encoded = QJsonDocument::fromJson(archive.document).object()["archiveUri"].toString();
+        expect(previousUri != encoded, "Distinct paths produced the same archive URI");
+        previousUri = encoded;
+        const QUrlQuery decoded{QUrl(encoded)};
+        expectEqual(decoded.queryItemValue("manifest", QUrl::FullyDecoded), target, "Archive path changed");
+        expectEqual(decoded.queryItemValue("projectId", QUrl::FullyDecoded).toStdString(),
+                    escaped.id, "Archive project key changed");
+        expectEqual(decoded.queryItemValue("scenarioId", QUrl::FullyDecoded).toStdString(),
+                    escaped.scenarios.front().id, "Archive scenario key changed");
+    }
 
     QUrl uri(QStringLiteral("waveworkbench://open"));
     QUrlQuery query;
@@ -15596,6 +15673,7 @@ int main(int argc, char* argv[])
         {"scenario duration truncation", testScenarioDurationTruncation},
         {"direct segment editing commands", testDirectSegmentEditingCommands},
         {"multi-lane copy/paste command", testMultiLanePasteCommand},
+        {"transfer and paste metadata boundaries", testRangeTransferMetadataBoundaries},
         {"event and segment synchronization", testEventSegmentSynchronization},
         {"markers, relations, and validation", testMarkersRelationsAndValidation},
         {"overlay history ownership and relocation", testOverlayHistoryOwnership},

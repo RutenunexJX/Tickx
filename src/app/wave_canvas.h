@@ -726,6 +726,12 @@ private:
         QString error;
     };
 
+    struct HorizontalPosition {
+        Tick tick{0};
+        double pixels{0.0};
+        bool operator==(const HorizontalPosition&) const = default;
+    };
+
     struct DocumentContext {
         HistorySelectionSnapshot selection;
         std::vector<std::string> selectedMarkerIds;
@@ -735,7 +741,7 @@ private:
             HistorySelectionSnapshot>
             historySelectionTransitions;
         double pixelsPerTick{0.003};
-        int horizontalScroll{0};
+        HorizontalPosition horizontalScroll;
         int verticalScroll{0};
         std::set<std::string> collapsedGroupIds;
     };
@@ -999,6 +1005,11 @@ private:
     void setScale(double scale, int anchorX);
     [[nodiscard]] int zoomAnchorX() const;
     [[nodiscard]] double contentWidth() const;
+    [[nodiscard]] HorizontalPosition shifted(HorizontalPosition start, double pixels) const;
+    [[nodiscard]] HorizontalPosition rightmostPosition() const;
+    void scrollTo(HorizontalPosition position);
+    void revealRangeEnd(Tick tick);
+    void readHorizontalScroll();
     [[nodiscard]] int waveViewportWidth() const;
     [[nodiscard]] QRect addLaneRowRect() const;
     [[nodiscard]] std::size_t hiddenLaneCount() const noexcept;
@@ -1274,6 +1285,8 @@ private:
     RelationInteraction relationInteraction_{RelationInteraction::None};
     Tool tool_{Tool::WaveEdit};
     double pixelsPerTick_{0.003};
+    HorizontalPosition horizontalOrigin_;
+    bool syncingHorizontal_{false};
     std::string selectedLaneId_;
     std::string selectedSegmentLaneId_;
     std::string selectedSegmentId_;
@@ -1311,7 +1324,7 @@ private:
     int waveEditDragVerticalAutoScrollDirection_{0};
     QPoint waveEditDragAutoScrollPointer_;
     Qt::KeyboardModifiers waveEditDragAutoScrollModifiers_{Qt::NoModifier};
-    int waveEditDragOriginalHorizontalScroll_{0};
+    HorizontalPosition waveEditDragOriginalHorizontalScroll_;
     int waveEditDragOriginalVerticalScroll_{0};
     bool waveEditDragAutoScrolled_{false};
     bool waveEditCopyDrag_{false};
@@ -1346,12 +1359,12 @@ private:
     bool panning_{false};
     bool spaceHeld_{false};
     QPoint panPressPosition_;
-    int panStartHorizontal_{0};
+    HorizontalPosition panStartHorizontal_;
     int panStartVertical_{0};
     bool rulerScrubbing_{false};
     bool rulerScrubClearedRange_{false};
     Tick rulerScrubOriginalTick_{0};
-    int rulerScrubOriginalHorizontalScroll_{0};
+    HorizontalPosition rulerScrubOriginalHorizontalScroll_;
     std::optional<HistorySelectionSnapshot> rulerScrubOriginalSelection_;
     std::map<
         std::pair<std::uint64_t, std::uint64_t>,

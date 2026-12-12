@@ -1757,8 +1757,8 @@ void canonicalizeGeneratedIdentities(
     }
 
     auto usedEventIds = sourceEventIds;
-    std::map<std::pair<std::string, std::string>, std::string> eventIdMap;
     for (auto& scenario : candidate.scenarios) {
+        std::map<std::string, std::string> eventIdMap;
         for (auto& event : scenario.events) {
             if (sourceEventIds.contains(event.id)) {
                 usedEventIds.insert(event.id);
@@ -1780,10 +1780,10 @@ void canonicalizeGeneratedIdentities(
                     return usedEventIds.contains(id);
                 });
             usedEventIds.insert(event.id);
-            eventIdMap.emplace(std::pair{scenario.id, oldId}, event.id);
+            eventIdMap.emplace(oldId, event.id);
         }
-    }
-    for (auto& scenario : candidate.scenarios) {
+        // Only freshly assigned IDs can change the ordering of equal-time events.
+        if (eventIdMap.empty()) continue;
         std::stable_sort(
             scenario.events.begin(),
             scenario.events.end(),
@@ -1792,11 +1792,11 @@ void canonicalizeGeneratedIdentities(
                     || (left.tick == right.tick && left.id < right.id);
             });
         for (auto& relation : scenario.relations) {
-            const auto sourceEvent = eventIdMap.find(std::pair{scenario.id, relation.sourceEventId});
+            const auto sourceEvent = eventIdMap.find(relation.sourceEventId);
             if (sourceEvent != eventIdMap.end()) {
                 relation.sourceEventId = sourceEvent->second;
             }
-            const auto targetEvent = eventIdMap.find(std::pair{scenario.id, relation.targetEventId});
+            const auto targetEvent = eventIdMap.find(relation.targetEventId);
             if (targetEvent != eventIdMap.end()) {
                 relation.targetEventId = targetEvent->second;
             }
@@ -2084,7 +2084,7 @@ bool applySetRange(
                 return false;
             }
             laneIds.push_back(*laneId);
-            assignments.push_back({*laneId, *value, {}});
+            assignments.push_back({*laneId, *value, std::nullopt});
         }
     } else {
         const auto laneId = requiredString(
@@ -2099,7 +2099,7 @@ bool applySetRange(
             return false;
         }
         laneIds.push_back(*laneId);
-        assignments.push_back({*laneId, *value, {}});
+        assignments.push_back({*laneId, *value, std::nullopt});
     }
     std::optional<std::string> clockId;
     if (!resolveClockContext(
@@ -2407,7 +2407,7 @@ bool applySetSequence(
             assignments.push_back({
                 sequence.laneId,
                 sequence.values.at(valueIndex),
-                {},
+                std::nullopt,
             });
         }
         if (assignments.empty()) continue;

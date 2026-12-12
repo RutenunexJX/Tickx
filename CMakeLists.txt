@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(Tickx VERSION 0.16.1 LANGUAGES CXX)
+project(Tickx VERSION 0.16.2 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 
@@ -90,7 +90,7 @@ target_include_directories(waveintegration
     PUBLIC src/waveintegration/include
 )
 target_link_libraries(
-    waveintegration PUBLIC wavecore wavevalidate Qt6::Core)
+    waveintegration PUBLIC wavecore wavevalidate Qt6::Core PRIVATE waveproject)
 wave_enable_warnings(waveintegration)
 
 add_library(wavegenerate STATIC

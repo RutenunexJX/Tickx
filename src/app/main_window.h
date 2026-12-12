@@ -9,6 +9,7 @@
 #include <QByteArray>
 #include <QMainWindow>
 #include <QJsonObject>
+#include <QLockFile>
 #include <QUuid>
 #include <QPair>
 
@@ -21,7 +22,6 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <set>
 
 class QAction;
 class QCloseEvent;
@@ -47,7 +47,8 @@ class WaveCanvas;
 [[nodiscard]] WAVEWIDGETS_API QString preferredProjectLoadPath(
     const QString& requestedPath);
 [[nodiscard]] WAVEWIDGETS_API QString preferredProjectLoadPath(
-    const QString& requestedPath, const QString& recoveryScope);
+    const QString& requestedPath, const QString& recoveryScope,
+    std::unique_ptr<QLockFile>* reservation = nullptr);
 [[nodiscard]] WAVEWIDGETS_API bool isDeskGridNodeKey(const QString& key);
 [[nodiscard]] WAVEWIDGETS_API QString untitledRecoveryPath();
 
@@ -60,7 +61,8 @@ public:
         QString projectFile = {},
         QWidget* parent = nullptr,
         std::optional<std::size_t> initialScenarioIndex = std::nullopt,
-        QString recoveryScope = {});
+        QString recoveryScope = {},
+        std::unique_ptr<QLockFile> reservation = {});
     ~MainWindow() override;
 
     [[nodiscard]] const Project& project() const noexcept;
@@ -245,6 +247,8 @@ private:
     void updateWaveContext();
     void updateSegmentActions();
     void scheduleAutosave();
+    QString ownedRecoveryPath() const;
+    void settleAutosave();
     [[nodiscard]] QString synchronizeDirtyState();
     void resetEditTracking(bool clean);
     void updateWindowTitle();
@@ -345,7 +349,7 @@ private:
     QFutureWatcher<QPair<quint64, QString>>* autosaveWatcher_{nullptr};
     quint64 autosaveGeneration_{0};
     QString autosaveInFlightPath_;
-    std::set<QString> discardedAutosavePaths_;
+    std::unique_ptr<QLockFile> recoveryLock_;
     bool autosavePending_{false};
     QFileSystemWatcher* projectFileWatcher_{nullptr};
     QTimer* projectFileDebounceTimer_{nullptr};

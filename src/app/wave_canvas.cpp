@@ -6,6 +6,7 @@
 #include "wave/waveform_painter.h"
 
 #include "wave/timeline_viewport.h"
+#include <QScopedValueRollback>
 
 #include <QAction>
 #include <QApplication>
@@ -1009,6 +1010,8 @@ WaveCanvas::WaveCanvas(QWidget* parent)
     rangeEditPalette_->adjustSize();
 
     connect(horizontalScrollBar(), &QScrollBar::valueChanged, this, [this] {
+        if (syncingHorizontal_) return;
+        readHorizontalScroll();
         ++viewGeneration_;
         positionBusPresetPalette();
         viewport()->update();
@@ -1545,17 +1548,12 @@ QString WaveCanvas::restoreSelectionForHistoryTransition(
         const auto left = xAtTick(selectionRange_->first);
         const auto right = xAtTick(selectionRange_->second);
         const auto available = std::max(1, waveViewportWidth() - 48);
-        if (right - left <= available) {
-            auto desiredScroll = horizontalScrollBar()->value();
+        if (static_cast<qint64>(right) - left <= available) {
             if (left < headerWidth_ + 24) {
-                desiredScroll += left - (headerWidth_ + 24);
+                scrollTo(shifted({selectionRange_->first}, -24));
             } else if (right > viewport()->width() - 24) {
-                desiredScroll += right - (viewport()->width() - 24);
+                scrollTo(shifted({selectionRange_->second}, 24 - waveViewportWidth()));
             }
-            horizontalScrollBar()->setValue(std::clamp(
-                desiredScroll,
-                horizontalScrollBar()->minimum(),
-                horizontalScrollBar()->maximum()));
         } else {
             ensureCursorVisible(cursorTick_);
         }
@@ -2236,7 +2234,7 @@ void WaveCanvas::setDocument(
             selectedRelationIds_,
             historySelectionTransitions_,
             pixelsPerTick_,
-            horizontalScrollBar()->value(),
+            horizontalOrigin_,
             verticalScrollBar()->value(),
             collapsedGroupIds_,
         };
@@ -2293,7 +2291,7 @@ void WaveCanvas::setDocument(
     hideBusPresetPalette();
     if (restoreContext) {
         const auto& context = savedContext->second;
-        pixelsPerTick_ = std::clamp(context.pixelsPerTick, 1.0e-9, 100.0);
+        pixelsPerTick_ = context.pixelsPerTick;
         collapsedGroupIds_ = context.collapsedGroupIds;
         sanitizeCollapsedGroups();
         historySelectionTransitions_ = context.historySelectionTransitions;
@@ -2370,7 +2368,7 @@ void WaveCanvas::setDocument(
     positionDurationEditor();
     fitPending_ = !restoreContext;
     if (restoreContext) {
-        horizontalScrollBar()->setValue(savedContext->second.horizontalScroll);
+        scrollTo(savedContext->second.horizontalScroll);
         verticalScrollBar()->setValue(savedContext->second.verticalScroll);
         if (explicitRangeSelection_ && selectionRange_) {
             showRangeEditPalette();
@@ -2430,7 +2428,7 @@ void WaveCanvas::setTool(const Tool tool)
         verticalScrollBar()->setValue(laneDragOriginalVerticalScroll_);
     }
     if (restoreWaveEditViewport) {
-        horizontalScrollBar()->setValue(waveEditDragOriginalHorizontalScroll_);
+        scrollTo(waveEditDragOriginalHorizontalScroll_);
         verticalScrollBar()->setValue(waveEditDragOriginalVerticalScroll_);
     }
     if (headerResizing_) setSignalHeaderWidth(headerResizeOriginalWidth_);
@@ -2662,6 +2660,7 @@ Tick WaveCanvas::visibleTimeSpan() const noexcept
     }
     const auto rawSpan = static_cast<long double>(waveViewportWidth())
         / static_cast<long double>(pixelsPerTick_);
+    if (rawSpan >= scenario_->duration) return scenario_->duration;
     return std::clamp<Tick>(
         static_cast<Tick>(std::llround(rawSpan)),
         1,
@@ -2686,7 +2685,9 @@ bool WaveCanvas::setVisibleTimeRange(const Tick start, const Tick end)
 {
     if (!scenario_ || start < 0 || end <= start || end > scenario_->duration)
         return false;
-    return restoreVisibleTimeSpan(end - start, start + (end - start) / 2);
+    if (!restoreVisibleTimeSpan(end - start, start + (end - start) / 2)) return false;
+    const auto [first, last] = visibleTimeRange();
+    return first <= start && last >= end;
 }
 
 bool WaveCanvas::setExplicitTimeRange(
@@ -2746,19 +2747,13 @@ bool WaveCanvas::applyVisibleTimeSpan(
         anchorTick,
         0,
         scenario_->duration);
-    pixelsPerTick_ = std::clamp(
-        static_cast<double>(waveViewportWidth())
-            / static_cast<double>(clampedSpan),
-        1.0e-9,
-        100.0);
+    const double scale = TimelineViewport::fittedPixelsPerTick(0, clampedSpan, waveViewportWidth());
+    pixelsPerTick_ = std::min(scale, 100.0);
     updateScrollBars();
-    const auto desiredScroll =
-        static_cast<double>(clampedAnchor) * pixelsPerTick_
-        - static_cast<double>(waveViewportWidth()) / 2.0;
-    horizontalScrollBar()->setValue(static_cast<int>(std::clamp(
-        std::llround(desiredScroll),
-        0LL,
-        static_cast<long long>(horizontalScrollBar()->maximum()))));
+    if (scale <= 100.0)
+        scrollTo({std::max<Tick>(0, clampedAnchor - clampedSpan / 2)});
+    else
+        scrollTo(shifted({clampedAnchor}, -waveViewportWidth() / 2.0));
     positionBusPresetPalette();
     viewport()->update();
     return true;
@@ -3246,12 +3241,9 @@ void WaveCanvas::fitScenario()
     if (!scenario_ || scenario_->duration <= 0 || waveViewportWidth() <= 0) {
         return;
     }
-    pixelsPerTick_ = std::clamp(
-        static_cast<double>(waveViewportWidth()) / static_cast<double>(scenario_->duration),
-        1.0e-9,
-        100.0);
+    pixelsPerTick_ = std::min(100.0, TimelineViewport::fittedPixelsPerTick(0, scenario_->duration, waveViewportWidth()));
     updateScrollBars();
-    horizontalScrollBar()->setValue(0);
+    scrollTo({});
     positionBusPresetPalette();
     viewport()->update();
 }
@@ -3266,16 +3258,9 @@ void WaveCanvas::fitSelection()
     }
     const auto [start, end] = *selectionRange_;
     const auto duration = std::max<Tick>(1, end - start);
-    pixelsPerTick_ = std::clamp(
-        static_cast<double>(waveViewportWidth()) / static_cast<double>(duration),
-        1.0e-9,
-        100.0);
+    pixelsPerTick_ = std::min(100.0, TimelineViewport::fittedPixelsPerTick(0, duration, waveViewportWidth()));
     updateScrollBars();
-    const auto scroll = std::clamp(
-        static_cast<double>(start) * pixelsPerTick_,
-        0.0,
-        static_cast<double>(horizontalScrollBar()->maximum()));
-    horizontalScrollBar()->setValue(static_cast<int>(std::llround(scroll)));
+    scrollTo({start});
     positionBusPresetPalette();
     viewport()->update();
 }
@@ -3342,7 +3327,7 @@ void WaveCanvas::cancelRulerScrub()
 
     rulerScrubbing_ = false;
     rulerScrubClearedRange_ = false;
-    horizontalScrollBar()->setValue(rulerScrubOriginalHorizontalScroll_);
+    scrollTo(rulerScrubOriginalHorizontalScroll_);
     snapGuideTick_.reset();
     waveEditHoverLaneId_.clear();
     waveEditHoverRange_.reset();
@@ -3621,12 +3606,7 @@ void WaveCanvas::revealLocation(const QString& laneId, const qint64 tick)
         pendingVisibleTimeSpanRestore_->second = cursorTick_;
     }
 
-    const auto desiredHorizontal = static_cast<double>(cursorTick_) * pixelsPerTick_
-        - waveViewportWidth() / 2.0;
-    horizontalScrollBar()->setValue(static_cast<int>(std::clamp(
-        std::llround(desiredHorizontal),
-        0LL,
-        static_cast<long long>(horizontalScrollBar()->maximum()))));
+    scrollTo(shifted({cursorTick_}, -waveViewportWidth() / 2.0));
     const auto layout = std::find_if(
         laneLayout_.begin(),
         laneLayout_.end(),
@@ -4213,15 +4193,7 @@ void WaveCanvas::pasteAtCursor()
     refreshModel();
     const auto endExtended = scenario_->duration > durationBeforePaste;
     if (endExtended && selectionRange_) {
-        const auto desiredScroll = static_cast<int>(std::clamp(
-            std::ceil(
-                static_cast<double>(selectionRange_->second) * pixelsPerTick_
-                - static_cast<double>(std::max(1, waveViewportWidth() - 20))),
-            0.0,
-            static_cast<double>(horizontalScrollBar()->maximum())));
-        if (desiredScroll > horizontalScrollBar()->value()) {
-            horizontalScrollBar()->setValue(desiredScroll);
-        }
+        revealRangeEnd(selectionRange_->second);
     }
     const auto pastedDuration = selectionRange_->second - selectionRange_->first;
     const auto startLabel = project_
@@ -4345,15 +4317,7 @@ void WaveCanvas::duplicateSelectionAfter()
         cursorTick_);
 
     if (selectionRange_) {
-        const auto desiredScroll = static_cast<int>(std::clamp(
-            std::ceil(
-                static_cast<double>(selectionRange_->second) * pixelsPerTick_
-                - static_cast<double>(std::max(1, waveViewportWidth() - 20))),
-            0.0,
-            static_cast<double>(horizontalScrollBar()->maximum())));
-        if (desiredScroll > horizontalScrollBar()->value()) {
-            horizontalScrollBar()->setValue(desiredScroll);
-        }
+        revealRangeEnd(selectionRange_->second);
     }
 
     const auto format = [this](const Tick tick) {
@@ -5414,8 +5378,7 @@ void WaveCanvas::keyPressEvent(QKeyEvent* event)
                 : QString{};
             stopWaveEditDragAutoScroll();
             if (restoredViewport) {
-                horizontalScrollBar()->setValue(
-                    waveEditDragOriginalHorizontalScroll_);
+                scrollTo(waveEditDragOriginalHorizontalScroll_);
                 verticalScrollBar()->setValue(
                     waveEditDragOriginalVerticalScroll_);
             }
@@ -6534,8 +6497,7 @@ bool WaveCanvas::beginExplicitRangeMove(
     drawCurrent_ = drawStart_;
     waveEditPressPosition_ = position;
     stopWaveEditDragAutoScroll();
-    waveEditDragOriginalHorizontalScroll_ =
-        horizontalScrollBar()->value();
+    waveEditDragOriginalHorizontalScroll_ = horizontalOrigin_;
     waveEditDragOriginalVerticalScroll_ =
         verticalScrollBar()->value();
     waveEditDragAutoScrolled_ = false;
@@ -6560,7 +6522,7 @@ void WaveCanvas::mousePressEvent(QMouseEvent* event)
             || (event->button() == Qt::LeftButton && spaceHeld_)) {
             panning_ = true;
             panPressPosition_ = position;
-            panStartHorizontal_ = horizontalScrollBar()->value();
+            panStartHorizontal_ = horizontalOrigin_;
             panStartVertical_ = verticalScrollBar()->value();
             viewport()->setCursor(Qt::ClosedHandCursor);
         } else if (event->button() == Qt::LeftButton && signalHeaderDividerAt(position)) {
@@ -6705,8 +6667,7 @@ void WaveCanvas::mousePressEvent(QMouseEvent* event)
             drawCurrent_ = drawStart_;
             waveEditPressPosition_ = position;
             stopWaveEditDragAutoScroll();
-            waveEditDragOriginalHorizontalScroll_ =
-                horizontalScrollBar()->value();
+            waveEditDragOriginalHorizontalScroll_ = horizontalOrigin_;
             waveEditDragOriginalVerticalScroll_ =
                 verticalScrollBar()->value();
             waveEditDragAutoScrolled_ = false;
@@ -6753,7 +6714,7 @@ void WaveCanvas::mousePressEvent(QMouseEvent* event)
         setFocus(Qt::MouseFocusReason);
         panning_ = true;
         panPressPosition_ = position;
-        panStartHorizontal_ = horizontalScrollBar()->value();
+        panStartHorizontal_ = horizontalOrigin_;
         panStartVertical_ = verticalScrollBar()->value();
         viewport()->setCursor(Qt::ClosedHandCursor);
         event->accept();
@@ -6770,7 +6731,7 @@ void WaveCanvas::mousePressEvent(QMouseEvent* event)
         rulerScrubbing_ = true;
         rulerScrubClearedRange_ = rangeClearedForRetarget;
         rulerScrubOriginalTick_ = cursorTick_;
-        rulerScrubOriginalHorizontalScroll_ = horizontalScrollBar()->value();
+        rulerScrubOriginalHorizontalScroll_ = horizontalOrigin_;
         rulerScrubOriginalSelection_ = rulerSelectionBeforeRetarget
             ? rulerSelectionBeforeRetarget
             : std::optional<HistorySelectionSnapshot>{
@@ -7031,7 +6992,7 @@ void WaveCanvas::mousePressEvent(QMouseEvent* event)
         cursorTick_ = editTick(rawTick, *lane);
         emit selectionChanged(QString::fromStdString(lane->id), cursorTick_);
         stopWaveEditDragAutoScroll();
-        waveEditDragOriginalHorizontalScroll_ = horizontalScrollBar()->value();
+        waveEditDragOriginalHorizontalScroll_ = horizontalOrigin_;
         waveEditDragOriginalVerticalScroll_ = verticalScrollBar()->value();
         waveEditDragAutoScrolled_ = false;
         waveEditPressPosition_ = position;
@@ -7474,7 +7435,7 @@ void WaveCanvas::mouseMoveEvent(QMouseEvent* event)
     }
     if (panning_) {
         const auto delta = position - panPressPosition_;
-        horizontalScrollBar()->setValue(panStartHorizontal_ - delta.x());
+        scrollTo(shifted(panStartHorizontal_, -delta.x()));
         verticalScrollBar()->setValue(panStartVertical_ - delta.y());
         viewport()->setCursor(Qt::ClosedHandCursor);
         event->accept();
@@ -7529,8 +7490,7 @@ void WaveCanvas::mouseMoveEvent(QMouseEvent* event)
         const auto restoredViewport = waveEditDragAutoScrolled_;
         stopWaveEditDragAutoScroll();
         if (restoredViewport) {
-            horizontalScrollBar()->setValue(
-                waveEditDragOriginalHorizontalScroll_);
+            scrollTo(waveEditDragOriginalHorizontalScroll_);
             verticalScrollBar()->setValue(
                 waveEditDragOriginalVerticalScroll_);
         }
@@ -8404,8 +8364,7 @@ void WaveCanvas::wheelEvent(QWheelEvent* event)
         return;
     }
     if (event->modifiers().testFlag(Qt::ShiftModifier)) {
-        horizontalScrollBar()->setValue(
-            horizontalScrollBar()->value() - event->angleDelta().y());
+        scrollTo(shifted(horizontalOrigin_, -event->angleDelta().y()));
         event->accept();
         return;
     }
@@ -8616,13 +8575,17 @@ void WaveCanvas::rebuildOverlayIndexes(ModelChange change)
 void WaveCanvas::updateScrollBars()
 {
     ++viewGeneration_;
-    const auto horizontalMaximum = static_cast<int>(std::clamp(
-        contentWidth() - static_cast<double>(waveViewportWidth()),
-        0.0,
-        static_cast<double>(std::numeric_limits<int>::max())));
-    horizontalScrollBar()->setRange(0, horizontalMaximum);
-    horizontalScrollBar()->setPageStep(std::max(1, waveViewportWidth()));
-    horizontalScrollBar()->setSingleStep(48);
+    {
+        QScopedValueRollback<bool> syncing(syncingHorizontal_, true);
+        const double distance = rightmostPosition() == HorizontalPosition{}
+            ? 0.0 : std::max(0.0, contentWidth() - waveViewportWidth());
+        const int maximum = static_cast<int>(std::min(std::ceil(distance), 1.0e9));
+        const double ratio = maximum / std::max(distance, static_cast<double>(std::max(1, maximum)));
+        horizontalScrollBar()->setRange(0, maximum);
+        horizontalScrollBar()->setPageStep(std::max(1, qRound(waveViewportWidth() * ratio)));
+        horizontalScrollBar()->setSingleStep(std::max(1, qRound(48 * ratio)));
+        scrollTo(horizontalOrigin_);
+    }
 
     const auto laneContentHeight = laneLayout_.empty()
         ? 0
@@ -17611,14 +17574,11 @@ void WaveCanvas::advanceWaveEditDragAutoScroll()
         stopWaveEditDragAutoScroll();
         return;
     }
-    const auto previousHorizontal = horizontalScrollBar()->value();
+    const auto previousHorizontal = horizontalOrigin_;
     const auto previousVertical = verticalScrollBar()->value();
     if (waveEditDragAutoScrollDirection_ != 0) {
-        horizontalScrollBar()->setValue(
-            previousHorizontal
-            + waveEditDragAutoScrollDirection_
-                * WaveEditDragAutoScrollStep);
-        if (horizontalScrollBar()->value() == previousHorizontal) {
+        scrollTo(shifted(previousHorizontal, waveEditDragAutoScrollDirection_ * WaveEditDragAutoScrollStep));
+        if (horizontalOrigin_ == previousHorizontal) {
             waveEditDragAutoScrollDirection_ = 0;
         }
     }
@@ -17631,7 +17591,7 @@ void WaveCanvas::advanceWaveEditDragAutoScroll()
             waveEditDragVerticalAutoScrollDirection_ = 0;
         }
     }
-    if (horizontalScrollBar()->value() == previousHorizontal
+    if (horizontalOrigin_ == previousHorizontal
         && verticalScrollBar()->value() == previousVertical) {
         stopWaveEditDragAutoScroll();
         return;
@@ -17661,8 +17621,7 @@ void WaveCanvas::cancelExplicitRangeDrag(const QString& message)
     const auto interaction = waveEditInteraction_;
     stopWaveEditDragAutoScroll();
     if (waveEditDragAutoScrolled_) {
-        horizontalScrollBar()->setValue(
-            waveEditDragOriginalHorizontalScroll_);
+        scrollTo(waveEditDragOriginalHorizontalScroll_);
         verticalScrollBar()->setValue(
             waveEditDragOriginalVerticalScroll_);
     }
@@ -18932,14 +18891,10 @@ void WaveCanvas::setScale(const double scale, const int anchorX)
     pendingVisibleTimeSpanRestore_.reset();
     const auto clampedAnchor = std::clamp(anchorX, headerWidth_, viewport()->width());
     const auto anchorTick = tickAtX(clampedAnchor);
-    pixelsPerTick_ = std::clamp(scale, 1.0e-9, 100.0);
+    const auto fit = TimelineViewport::fittedPixelsPerTick(0, scenario_->duration, waveViewportWidth());
+    pixelsPerTick_ = std::clamp(scale, std::min(1.0e-9, fit), 100.0);
     updateScrollBars();
-    const auto newScroll = static_cast<double>(anchorTick) * pixelsPerTick_
-        - static_cast<double>(clampedAnchor - headerWidth_);
-    horizontalScrollBar()->setValue(static_cast<int>(std::clamp(
-        std::llround(newScroll),
-        0LL,
-        static_cast<long long>(horizontalScrollBar()->maximum()))));
+    scrollTo(shifted({anchorTick}, headerWidth_ - clampedAnchor));
     positionBusPresetPalette();
     viewport()->update();
 }
@@ -18982,31 +18937,84 @@ int WaveCanvas::waveViewportWidth() const
     return std::max(1, viewport()->width() - headerWidth_);
 }
 
+// Retain the integer tick and its sub-tick pixel offset locally. The scrollbar is
+// a bounded projection and cannot represent every position on a long waveform.
+WaveCanvas::HorizontalPosition WaveCanvas::shifted(HorizontalPosition start, const double pixels) const
+{
+    if (!scenario_) return {};
+    const auto delta = (static_cast<long double>(start.pixels) + pixels) / pixelsPerTick_;
+    if (delta <= -static_cast<long double>(start.tick)) return {};
+    if (delta >= static_cast<long double>(scenario_->duration - start.tick)) return {scenario_->duration};
+    const auto ticks = std::floor(delta);
+    return {start.tick + static_cast<Tick>(ticks), static_cast<double>((delta - ticks) * pixelsPerTick_)};
+}
+
+WaveCanvas::HorizontalPosition WaveCanvas::rightmostPosition() const
+{
+    if (!scenario_ || pixelsPerTick_ <= TimelineViewport::fittedPixelsPerTick(
+            0, scenario_->duration, waveViewportWidth())) return {};
+    return shifted({scenario_->duration}, -waveViewportWidth());
+}
+
+void WaveCanvas::scrollTo(HorizontalPosition position)
+{
+    const auto last = rightmostPosition();
+    if (position.tick > last.tick || (position.tick == last.tick && position.pixels > last.pixels))
+        position = last;
+    const bool changed = horizontalOrigin_ != position;
+    horizontalOrigin_ = position;
+
+    auto* bar = horizontalScrollBar();
+    const auto maximum = bar->maximum();
+    const auto distance = contentWidth() - waveViewportWidth();
+    const double scale = distance > maximum ? maximum / distance : 1.0;
+    int value = qRound((static_cast<double>(position.tick) * pixelsPerTick_ + position.pixels) * scale);
+    if (position == last) value = maximum;
+    else if (distance > maximum && position != HorizontalPosition{} && maximum > 1)
+        value = std::clamp(value, 1, maximum - 1);
+    QScopedValueRollback<bool> syncing(syncingHorizontal_, true);
+    bar->setValue(value);
+    if (changed) {
+        ++viewGeneration_;
+        positionBusPresetPalette();
+        viewport()->update();
+    }
+}
+
+void WaveCanvas::readHorizontalScroll()
+{
+    const auto* bar = horizontalScrollBar();
+    if (bar->value() == 0) horizontalOrigin_ = {};
+    else if (bar->value() == bar->maximum()) horizontalOrigin_ = rightmostPosition();
+    else {
+        const double distance = contentWidth() - waveViewportWidth();
+        const double scale = std::max(1.0, distance / bar->maximum());
+        horizontalOrigin_ = shifted({}, bar->value() * scale);
+    }
+}
+
+void WaveCanvas::revealRangeEnd(const Tick tick)
+{
+    const auto available = std::max(1, waveViewportWidth() - 20);
+    if (xAtTick(tick) > headerWidth_ + available) scrollTo(shifted({tick}, -available));
+}
+
 Tick WaveCanvas::tickAtX(const int x) const
 {
     if (!scenario_) return 0;
-    const TimelineViewport timeline(
-        0,
-        scenario_->duration,
-        pixelsPerTick_,
-        headerWidth_,
-        horizontalScrollBar()->value());
+    if (x == viewport()->width() && horizontalOrigin_ == rightmostPosition()) return scenario_->duration;
+    const TimelineViewport timeline(horizontalOrigin_.tick, scenario_->duration, pixelsPerTick_,
+                                    headerWidth_, horizontalOrigin_.pixels);
     return timeline.tickAtPixel(x);
 }
 
 int WaveCanvas::xAtTick(const Tick tick) const
 {
-    const TimelineViewport timeline(
-        0,
-        scenario_ ? scenario_->duration : 0,
-        pixelsPerTick_,
-        headerWidth_,
-        horizontalScrollBar()->value());
-    const auto x = timeline.pixelForTick(tick);
-    return static_cast<int>(std::clamp(
-        x,
-        static_cast<double>(std::numeric_limits<int>::min()),
-        static_cast<double>(std::numeric_limits<int>::max())));
+    const TimelineViewport timeline(horizontalOrigin_.tick, scenario_ ? scenario_->duration : 0,
+                                    pixelsPerTick_, headerWidth_, horizontalOrigin_.pixels);
+    // Leave room for differences and padding in QRect arithmetic.
+    constexpr double bound = std::numeric_limits<int>::max() / 4.0;
+    return static_cast<int>(std::clamp(timeline.pixelForTick(tick), -bound, bound));
 }
 
 const WaveCanvas::LaneLayout* WaveCanvas::layoutAtY(const int y) const
@@ -20539,12 +20547,7 @@ void WaveCanvas::ensureCursorVisible(const Tick tick)
 {
     const auto x = xAtTick(tick);
     if (x >= headerWidth_ + 24 && x <= viewport()->width() - 24) return;
-    const auto desired = static_cast<double>(tick) * pixelsPerTick_
-        - waveViewportWidth() / 2.0;
-    horizontalScrollBar()->setValue(static_cast<int>(std::clamp(
-        std::llround(desired),
-        0LL,
-        static_cast<long long>(horizontalScrollBar()->maximum()))));
+    scrollTo(shifted({tick}, -waveViewportWidth() / 2.0));
 }
 
 void WaveCanvas::removeSelectedMarker()
@@ -20747,6 +20750,8 @@ Tick WaveCanvas::majorTickStep() const
     const auto magnitude = std::pow(10.0, exponent);
     const auto normalized = raw / magnitude;
     const auto multiplier = normalized <= 1.0 ? 1.0 : normalized <= 2.0 ? 2.0 : normalized <= 5.0 ? 5.0 : 10.0;
+    if (multiplier * magnitude >= static_cast<double>(std::numeric_limits<Tick>::max()))
+        return std::numeric_limits<Tick>::max();
     return std::max<Tick>(1, static_cast<Tick>(std::llround(multiplier * magnitude)));
 }
 
@@ -20758,7 +20763,7 @@ std::pair<Tick, Tick> WaveCanvas::visibleTickRange() const
     const auto padding = std::max<Tick>(1, majorTickStep());
     return {
         std::max<Tick>(0, start - std::min(start, padding)),
-        std::min<Tick>(scenario_->duration, end + padding),
+        end + std::min<Tick>(padding, scenario_->duration - end),
     };
 }
 
@@ -20990,8 +20995,7 @@ void WaveCanvas::commitWaveEdit(const QPoint& releasePosition)
             && targetLaneIds.size() == selectedLaneIds_.size();
         const auto restoreDragView = [this] {
             if (waveEditDragAutoScrolled_) {
-                horizontalScrollBar()->setValue(
-                    waveEditDragOriginalHorizontalScroll_);
+                scrollTo(waveEditDragOriginalHorizontalScroll_);
                 verticalScrollBar()->setValue(
                     waveEditDragOriginalVerticalScroll_);
                 waveEditDragAutoScrolled_ = false;
@@ -21214,17 +21218,7 @@ void WaveCanvas::commitWaveEdit(const QPoint& releasePosition)
             cursorTick_);
 
         if (selectionRange_) {
-            const auto desiredScroll = static_cast<int>(std::clamp(
-                std::ceil(
-                    static_cast<double>(selectionRange_->second) * pixelsPerTick_
-                    - static_cast<double>(std::max(
-                        1,
-                        waveViewportWidth() - 20))),
-                0.0,
-                static_cast<double>(horizontalScrollBar()->maximum())));
-            if (desiredScroll > horizontalScrollBar()->value()) {
-                horizontalScrollBar()->setValue(desiredScroll);
-            }
+            revealRangeEnd(selectionRange_->second);
         }
 
         const auto format = [this](const Tick tick) {

@@ -454,8 +454,10 @@ QJsonObject MainWindow::executeSessionCommand(
     if (arguments.contains("relationsVisible"))
         canvas_->setRelationsVisible(arguments.value("relationsVisible").toBool());
     if (arguments.contains("cursor")) canvas_->goToTick(cursor);
-    if (bounds) canvas_->setVisibleTimeRange(start, end);
-    else if (zoom == "in") canvas_->zoomIn();
+    if (bounds) {
+        if (!canvas_->setVisibleTimeRange(start, end))
+            return fail("view-range-unavailable", "The canvas could not display the requested range.");
+    } else if (zoom == "in") canvas_->zoomIn();
     else if (zoom == "out") canvas_->zoomOut();
     else if (zoom == "fit") canvas_->fitScenario();
     else if (arguments.contains("pan")) {
@@ -463,8 +465,9 @@ QJsonObject MainWindow::executeSessionCommand(
         const Tick span = std::max<Tick>(1, current.second - current.first);
         const Tick offset = std::clamp<Tick>(pan, -current.first,
             std::max<Tick>(0, scenario.duration - current.second));
-        canvas_->setVisibleTimeRange(current.first + offset,
-            std::min(scenario.duration, current.first + offset + span));
+        const auto left = current.first + offset;
+        if (!canvas_->setVisibleTimeRange(left, left + std::min(span, scenario.duration - left)))
+            return fail("view-range-unavailable", "The canvas could not pan to the requested range.");
     }
     scheduleActiveScenarioLocationMemory();
     updateCommandActions();

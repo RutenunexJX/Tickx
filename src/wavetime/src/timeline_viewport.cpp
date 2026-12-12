@@ -6,7 +6,8 @@
 namespace wave {
 namespace {
 
-constexpr double kMinimumScale = 1.0e-12;
+// A one-pixel viewport can cover even the full signed 64-bit domain.
+constexpr double kMinimumScale = 0x1p-64;
 constexpr double kMaximumScale = 1.0e6;
 
 std::uint64_t tickDistance(const Tick lower, const Tick upper) noexcept

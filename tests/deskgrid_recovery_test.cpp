@@ -245,6 +245,53 @@ private slots:
             << "formal SHA-256" << currentFormalHash;
     }
 
+    void concurrentStandaloneDrafts()
+    {
+        if (writer_) return;
+        for (bool untitled : {false, true}) {
+            QTemporaryDir dir;
+            QVERIFY(dir.isValid());
+            const auto path = untitled ? QString{} : dir.filePath("shared.wave.json");
+            const auto primary = untitled ? wave::untitledRecoveryPath() : path + ".autosave";
+            auto project = wave::makeDemonstrationProject();
+            if (!untitled) QVERIFY(wave::saveProjectFileAtomic(project, path));
+            auto a = std::make_unique<wave::MainWindow>(project, path);
+            auto b = std::make_unique<wave::MainWindow>(project, path);
+            a->show();
+            b->show();
+            QVERIFY(editAndWaitForAutosave(*a, 310'000));
+            QCOMPARE(wave::preferredProjectLoadPath(path), path);
+            QVERIFY(editAndWaitForAutosave(*b, 420'000));
+            QCOMPARE(savedDuration(primary), 310'000);
+            QCOMPARE(wave::preferredProjectLoadPath(path), path);
+
+            // Save the owner of the original path first to exercise sibling discovery.
+            const auto state = a->automationSessionState();
+            const auto reply = a->executeSessionCommand("save", {
+                {"projectPath", untitled ? dir.filePath("named.wave.json") : path},
+                {"expectedModelSha256", state.value("modelSha256")},
+                {"expectedDiskSha256", untitled ? QJsonValue("missing") : state.value("diskSha256")},
+            });
+            QVERIFY(reply.value("ok").toBool());
+            QVERIFY(!QFileInfo::exists(primary));
+            QCOMPARE(wave::preferredProjectLoadPath(path), path);
+            b.reset();
+            const auto sibling = wave::preferredProjectLoadPath(path);
+            QVERIFY(sibling != primary && sibling != path);
+            QCOMPARE(savedDuration(sibling), 420'000);
+            auto restored = openProject(path, {});
+            QVERIFY(restored && restored->presentationState().value("dirty").toBool());
+            QCOMPARE(restored->project().scenarios.front().duration, 420'000);
+            QCOMPARE(restored->automationSessionState().value("projectPath").toString(), path);
+            if (!untitled) {
+                QVERIFY(!save(*restored).value("ok").toBool());
+                QCOMPARE(savedDuration(path), 310'000);
+            }
+            restored.reset();
+            QVERIFY(QFile::remove(sibling));
+        }
+    }
+
     void standaloneRecovery_data()
     {
         QTest::addColumn<bool>("external");

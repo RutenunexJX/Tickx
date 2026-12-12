@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
 #include <initializer_list>
 #include <limits>
 #include <utility>
@@ -1090,6 +1091,21 @@ bool saveProjectDirectory(
         return false;
     }
     return saveProjectFileAtomic(project, projectFilePath(directoryPath), error);
+}
+
+bool sameFilePath(const QString& left, const QString& right)
+{
+    if (left.isEmpty() || right.isEmpty()) return false;
+    const QFileInfo a(left), b(right);
+#ifdef Q_OS_WIN
+    constexpr auto sensitivity = Qt::CaseInsensitive;
+#else
+    constexpr auto sensitivity = Qt::CaseSensitive;
+#endif
+    if (a.absoluteFilePath().compare(b.absoluteFilePath(), sensitivity) == 0) return true;
+    if (!a.exists() || !b.exists()) return false;
+    std::error_code error;
+    return std::filesystem::equivalent(a.filesystemAbsoluteFilePath(), b.filesystemAbsoluteFilePath(), error);
 }
 
 QString projectFilePath(const QString& directoryPath)

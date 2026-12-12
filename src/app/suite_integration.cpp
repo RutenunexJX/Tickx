@@ -67,8 +67,7 @@ QJsonObject projectModel(const QString& uri,
         scenarios.append(QJsonObject{
             {QStringLiteral("id"), QString::fromStdString(scenario.id)},
             {QStringLiteral("name"), QString::fromStdString(scenario.name)},
-            {QStringLiteral("duration"),
-             static_cast<double>(scenario.duration)},
+            {QStringLiteral("duration"), QJsonValue(static_cast<qint64>(scenario.duration))},
             {QStringLiteral("laneCount"),
              static_cast<int>(scenario.lanes.size())},
         });

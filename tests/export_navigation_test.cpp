@@ -14,6 +14,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QSettings>
+#include <QStatusBar>
 #include <QSvgRenderer>
 #include <QTemporaryDir>
 #include <QTest>
@@ -276,6 +277,8 @@ private slots:
         const QDir out(directory.path());
         selector->setCurrentIndex(0);
         QVERIFY(exportTo(window, action, out));
+        QVERIFY(window.statusBar()->currentMessage().contains("Power_Reset.svg"));
+        QVERIFY(window.statusBar()->currentMessage().contains("Power_Reset.png"));
         const auto svg = fileBytes(out.filePath("Power_Reset.svg"));
         const auto png = fileBytes(out.filePath("Power_Reset.png"));
         QVERIFY(svg.contains("Power / Reset") && !QImage::fromData(png).isNull());
@@ -286,7 +289,10 @@ private slots:
         QCOMPARE(out.entryList({"*.png"}, QDir::Files).size(), 2);
         QVERIFY(files.removeOne("Power_Reset.svg"));
         QVERIFY(fileBytes(out.filePath(files.front())).contains("RESET_ONLY"));
-        const auto other = QImage(out.filePath(QFileInfo(files.front()).completeBaseName() + ".png"));
+        const auto otherPng = QFileInfo(files.front()).completeBaseName() + ".png";
+        QVERIFY(window.statusBar()->currentMessage().contains(files.front()));
+        QVERIFY(window.statusBar()->currentMessage().contains(otherPng));
+        const auto other = QImage(out.filePath(otherPng));
         QVERIFY(!other.isNull() && other != QImage::fromData(png));
         QCOMPARE(fileBytes(out.filePath("Power_Reset.svg")), svg);
         QCOMPARE(fileBytes(out.filePath("Power_Reset.png")), png);

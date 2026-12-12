@@ -132,6 +132,8 @@ private slots:
         auto first = wave::makeDemonstrationProject();
         first.id = "ipc-first";
         auto second = first;
+        constexpr qint64 exactDuration = 9'007'199'254'740'993LL;
+        first.scenarios.front().duration = exactDuration;
         second.id = "ipc-second";
         second.name = "IPC second project";
         const QString firstPath = data.filePath(QStringLiteral("first 项目.wave.json"));
@@ -175,10 +177,16 @@ private slots:
         QVERIFY(succeeded(resolved));
         QCOMPARE(resultObject(resolved).value(QStringLiteral("projectId")).toString(),
                  QStringLiteral("ipc-first"));
+        const auto durationFromModel = [](const QJsonObject& model) {
+            return model.value("scenarios").toArray().first().toObject().value("duration").toInteger();
+        };
+        QCOMPARE(durationFromModel(resultObject(resolved)), exactDuration);
         const auto described = route([&] {
             return client.describeSurface(QStringLiteral("wave.waveform"), projectUri(firstPath));
         });
         QVERIFY(succeeded(described));
+        QCOMPARE(durationFromModel(resultObject(described).value("model").toObject()), exactDuration);
+        qInfo() << "resource.resolve and surface.describe duration" << exactDuration;
         QCOMPARE(resultObject(described).value(QStringLiteral("native")).toObject()
                      .value(QStringLiteral("factory")).toString(),
                  QStringLiteral("wavewidgets_create_project_editor_v1"));
