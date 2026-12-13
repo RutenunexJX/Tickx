@@ -4576,6 +4576,30 @@ void testSchemaMigration()
     expect(
         !result.project->scenarios.front().lanes.front().segments.front().id.empty(),
         "segment ID was not generated");
+    const auto again = wave::deserializeProject(legacy);
+    expect(again.ok() && *again.project == *result.project, "reloading schema 0 changed object IDs");
+    expectEqual(result.project->id, std::string{"legacy-project"}, "legacy project ID was replaced");
+
+    const auto unversioned = QByteArrayLiteral(R"JSON({
+      "name":"Old","projectId":"","id":"explicit-project",
+      "scenarios":[{"name":"same","duration":"100","lanes":[
+        {"kind":"bit","displayName":"ready","segments":[{"start":"0","end":"10","value":"1"}]},
+        {"kind":"bit","displayName":"ready","segments":[{"start":"0","end":"10","value":"1"}]},
+        {"id":"given","kind":"bit","displayName":"other"}
+      ]},{"name":"same","duration":"100"}]
+    })JSON");
+    const auto old = wave::deserializeProject(unversioned);
+    expect(old.ok() && old.migrated, "unversioned project with omitted optional fields was rejected");
+    const auto& scenes = old.project->scenarios;
+    const auto& lanes = scenes.front().lanes;
+    expect(old.project->id == "explicit-project" && lanes.back().id == "given",
+        "explicit legacy IDs were replaced");
+    expect(scenes.front().id != scenes.back().id && lanes.front().id != lanes[1].id
+            && lanes.front().segments.front().id != lanes[1].segments.front().id,
+        "same-name legacy objects received duplicate IDs");
+    const auto roundTrip = wave::deserializeProject(wave::serializeProject(*old.project));
+    expect(roundTrip.ok() && !roundTrip.migrated && *roundTrip.project == *old.project,
+        "saving the migrated document changed its identity");
 }
 
 void testProjectDirectoryMove()

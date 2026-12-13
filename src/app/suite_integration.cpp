@@ -13,8 +13,11 @@
 #include <suiteapp/runtime.h>
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QLockFile>
 #include <QUrl>
 #include <QUrlQuery>
 
@@ -91,6 +94,10 @@ WaveSuiteIntegration::WaveSuiteIntegration(MainWindow* window,
     : QObject(parent)
     , window_(window)
 {
+    retry_.setInterval(500);
+    connect(&retry_, &QTimer::timeout, this, [this] {
+        tryStartCompatibilityProvider(nullptr);
+    });
 }
 
 WaveSuiteIntegration::~WaveSuiteIntegration() = default;
@@ -104,7 +111,11 @@ bool WaveSuiteIntegration::start(
     const SuiteApp::RuntimeStartOptions& runtimeOptions,
     QString* failureReason)
 {
-    if (isRegistered()) return true;
+    if (provider_ && provider_->isListening()) return true;
+    if (sessionProvider_ && sessionProvider_->isListening()) {
+        tryStartCompatibilityProvider(nullptr);
+        return true;
+    }
     const SuiteApp::RuntimeStatus runtime =
         SuiteApp::ensureRuntime(runtimeOptions);
     if (!runtime.available) {
@@ -112,6 +123,7 @@ bool WaveSuiteIntegration::start(
             *failureReason = runtime.errorMessage;
         return false;
     }
+    runtimeEndpoint_ = runtimeOptions.endpoint;
     if (window_) {
         auto descriptor = appDescriptor(QCoreApplication::applicationVersion());
         const auto sessionId = window_->automationSessionId();
@@ -132,21 +144,48 @@ bool WaveSuiteIntegration::start(
         sessionProvider_ = std::make_unique<SuiteApp::Provider>(descriptor,
             [this](const QJsonObject& request) { return processRequest(request); }, this);
         if (!sessionProvider_->start(runtimeOptions.endpoint, failureReason)) return false;
-        // The SDK registry keys legacy providers by appId. Keep the existing
-        // compatibility owner; unique session providers never overwrite it.
-        const auto listed = SuiteApp::Client(runtimeOptions.endpoint).listProviders();
-        const auto entries = listed.response.value("result").toObject().value("providers").toArray();
-        for (const auto& entry : entries)
-            if (entry.toObject().value("appId").toString() == "wave") return true;
     }
-    provider_ = std::make_unique<SuiteApp::Provider>(
+    if (!window_) return tryStartCompatibilityProvider(failureReason);
+    if (!tryStartCompatibilityProvider(nullptr)) retry_.start();
+    return true;
+}
+
+bool WaveSuiteIntegration::tryStartCompatibilityProvider(QString* reason)
+{
+    // The broker replaces providers by appId. Serialize the check and registration
+    // across contenders, and respect owners from versions that do not take the lock.
+    const auto key = QCryptographicHash::hash(runtimeEndpoint_.toUtf8(), QCryptographicHash::Sha256);
+    auto lock = std::make_unique<QLockFile>(QDir::temp().filePath(
+        QStringLiteral("tickx-wave-%1.lock").arg(QString::fromLatin1(key.toHex()))));
+    lock->setStaleLockTime(0);
+    if (!lock->tryLock(0)) {
+        if (reason) *reason = QStringLiteral("Cannot acquire the wave provider lock.");
+        return false;
+    }
+    constexpr int timeoutMs = 300;
+    const auto listed = SuiteApp::Client(runtimeEndpoint_, timeoutMs).listProviders();
+    const auto entries = listed.response.value("result").toObject().value("providers");
+    if (!listed.hasResponse() || !listed.response.value("ok").toBool() || !entries.isArray()) {
+        if (reason) *reason = QStringLiteral("Cannot check the wave provider registry.");
+        return false;
+    }
+    for (const auto& entry : entries.toArray()) {
+        if (entry.toObject().value("appId").toString() == "wave") {
+            if (reason) *reason = QStringLiteral("The wave provider is already registered.");
+            return false;
+        }
+    }
+    auto provider = std::make_unique<SuiteApp::Provider>(
         appDescriptor(QCoreApplication::applicationVersion()),
         [this](const QJsonObject& request) {
             return processRequest(request);
         },
         this);
-    const bool legacyStarted = provider_->start(runtimeOptions.endpoint, failureReason);
-    return legacyStarted || (sessionProvider_ && sessionProvider_->isListening());
+    if (!provider->start(runtimeEndpoint_, reason, timeoutMs)) return false;
+    compatibilityLock_ = std::move(lock);
+    provider_ = std::move(provider);
+    retry_.stop();
+    return true;
 }
 
 bool WaveSuiteIntegration::isRegistered() const

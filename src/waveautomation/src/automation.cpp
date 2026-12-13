@@ -842,6 +842,8 @@ StableIdentityAudit auditStableIdentities(
             for (std::size_t segmentIndex = 0;
                  segmentIndex < lane.segments.size();
                  ++segmentIndex) {
+                const auto& segment = lane.segments.at(segmentIndex);
+                const auto sourceIndex = segment.sourceIndex.value_or(segmentIndex);
                 addCandidate(
                     scenarioScope + "/segment",
                     QStringLiteral("segment"),
@@ -850,13 +852,13 @@ StableIdentityAudit auditStableIdentities(
                         "scenarios[%1].lanes[%2].segments[%3].id")
                         .arg(static_cast<qulonglong>(scenarioIndex))
                         .arg(static_cast<qulonglong>(laneIndex))
-                        .arg(static_cast<qulonglong>(segmentIndex)),
-                    lane.segments.at(segmentIndex).id,
+                        .arg(static_cast<qulonglong>(sourceIndex)),
+                    segment.id,
                     scenario.id,
                     lane.id,
                     scenarioIndex,
                     laneIndex,
-                    segmentIndex);
+                    sourceIndex);
             }
         }
         for (std::size_t eventIndex = 0;

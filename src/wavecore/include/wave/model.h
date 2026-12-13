@@ -70,7 +70,14 @@ struct Segment {
     std::string value;
     JsonExtensions extensions;
 
-    [[nodiscard]] bool operator==(const Segment&) const = default;
+    // Input diagnostics only. Sorting must not change the reported JSON path.
+    std::optional<std::size_t> sourceIndex{};
+
+    [[nodiscard]] bool operator==(const Segment& other) const
+    {
+        return id == other.id && start == other.start && end == other.end
+            && value == other.value && extensions == other.extensions;
+    }
 };
 
 struct Lane {
@@ -262,9 +269,12 @@ inline constexpr std::string_view BusTextPrefix = "text:";
     const Lane& clockLane,
     Tick tick) noexcept;
 
+enum class SegmentIdentityPolicy { Normalize, PreserveForAudit };
+
 void normalizeSegments(
     Lane& lane,
-    bool allowInvalidValues = false);
+    bool allowInvalidValues = false,
+    SegmentIdentityPolicy identities = SegmentIdentityPolicy::Normalize);
 void setSegmentRange(
     Lane& lane,
     Tick start,

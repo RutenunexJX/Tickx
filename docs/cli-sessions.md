@@ -25,6 +25,10 @@ Tickx 0.15.4 源码新增 `wave-cli session`，复用 SuiteApp `suite-app/v1`。
 重启后重新发现。每个窗口注册独立 `wave.session.<UUID>` provider，
 不会覆盖其他窗口。现有 `wave` provider 保留为单一兼容入口，不能作为多窗口选择机制。
 
+在同一 Runtime 中，已注册 `wave` 的窗口继续处理 `wave://project`、`wave.project.open`
+和 `wave.waveform`。该窗口退出后，其余窗口每隔约 500 毫秒尝试接管空出的入口。
+交接期间兼容入口可能短暂不可用，其他窗口的 `sessionId` 和定向会话命令保持有效。
+
 status 返回真实主窗口状态：
 
 | 字段 | 含义 |

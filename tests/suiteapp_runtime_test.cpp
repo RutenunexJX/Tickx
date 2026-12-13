@@ -5,10 +5,12 @@
 #include "wave/project_io.h"
 
 #include <suiteapp/client.h>
+#include <suiteapp/provider.h>
 #include <suiteapp/runtime.h>
 
 #include <QAction>
 #include <QApplication>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFutureWatcher>
 #include <QJsonArray>
@@ -264,6 +266,109 @@ private slots:
         QVERIFY2(runtime.waitForFinished(6000), "Runtime did not exit after provider unregister");
         QCOMPARE(runtime.exitCode(), 0);
         qInfo() << "Provider unregistered; isolated Runtime exited normally";
+    }
+
+    void compatibilityOwnerHandoff()
+    {
+        QTemporaryDir data;
+        QVERIFY(data.isValid());
+        auto project = wave::makeDemonstrationProject();
+        project.id = "handoff-target";
+        const auto path = data.filePath("target.wave.json");
+        QString reason;
+        QVERIFY(wave::saveProjectFileAtomic(project, path, &reason));
+        const auto uri = projectUri(path);
+        SuiteApp::RuntimeStartOptions options;
+        options.endpoint = uniqueEndpoint();
+        options.startIfMissing = false;
+        QProcess runtime;
+        runtime.start(QStringLiteral(WAVE_SUITE_RUNTIME_PATH), {"--endpoint", options.endpoint});
+        QVERIFY(runtime.waitForStarted(5000));
+        const SuiteApp::Client client(options.endpoint, 2000);
+        QTRY_VERIFY_WITH_TIMEOUT(succeeded(client.listProviders()), 5000);
+        const auto providers = [&] {
+            QStringList ids;
+            const auto result = client.listProviders();
+            if (!succeeded(result)) return QStringList{"unavailable"};
+            const auto entries = resultObject(result).value("providers").toArray();
+            for (const auto& entry : entries) ids << entry.toObject().value("appId").toString();
+            return ids;
+        };
+        const auto openTarget = [&] {
+            return route([&] { return client.invokeAction("wave.project.open", {}, uri); });
+        };
+        auto first = std::make_unique<wave::MainWindow>(wave::makeDemonstrationProject());
+        wave::MainWindow second(wave::makeDemonstrationProject());
+        auto a = std::make_unique<wave::WaveSuiteIntegration>(first.get());
+        auto b = std::make_unique<wave::WaveSuiteIntegration>(&second);
+        const auto aId = first->automationSessionId();
+        const auto bId = second.automationSessionId();
+        QVERIFY(aId != bId);
+        const auto status = [&](const QString& id) {
+            return route([&] {
+                return client.invokeAction("wave.session.status", {{"sessionId", id}},
+                                           {}, "wave.session." + id);
+            });
+        };
+        // A previous application version can own "wave" without our lock.
+        SuiteApp::Provider previous(
+            wave::WaveSuiteIntegration::appDescriptor("0.16.3", uniqueEndpoint()),
+            [](const QJsonObject& request) {
+                return SuiteApp::successResponse(request, {{"projectId", "previous-owner"}});
+            });
+        QVERIFY2(previous.start(options.endpoint, &reason), qPrintable(reason));
+        QVERIFY2(a->start(options, &reason), qPrintable(reason));
+        const auto previousReply = route([&] { return client.resolveResource(uri); });
+        QCOMPARE(resultObject(previousReply).value("projectId").toString(), QString("previous-owner"));
+        previous.stop();
+        QVERIFY(a->start(options));
+        QVERIFY(providers().contains("wave"));
+        QVERIFY2(b->start(options, &reason), qPrintable(reason));
+        QVERIFY(b->start(options));
+        QTest::qWait(1100);
+        QCOMPARE(providers().size(), 3);
+        QVERIFY(succeeded(status(aId)));
+        QVERIFY(succeeded(status(bId)));
+        QVERIFY(succeeded(openTarget()));
+        QVERIFY(first->project().id == project.id);
+        QVERIFY(second.project().id != project.id);
+
+        b.reset();
+        QCOMPARE(providers().size(), 2);
+        QVERIFY(providers().contains("wave"));
+        QVERIFY(succeeded(status(aId)));
+        b = std::make_unique<wave::WaveSuiteIntegration>(&second);
+        QVERIFY(b->start(options));
+        QCOMPARE(providers().size(), 3);
+        QElapsedTimer elapsed;
+        elapsed.start();
+        a.reset();
+        first.reset();
+        QVERIFY(b->isRegistered());
+        QVERIFY(succeeded(status(bId)));
+        QTRY_VERIFY_WITH_TIMEOUT(providers().contains("wave"), 3500);
+        qInfo() << "Automatic handoff in ms" << elapsed.elapsed() << providers();
+        QCOMPARE(providers().size(), 2);
+        QVERIFY(providers().contains("wave.session." + bId));
+        QVERIFY(succeeded(route([&] { return client.resolveResource(uri); })));
+        QVERIFY(succeeded(route([&] { return client.describeSurface("wave.waveform", uri); })));
+        QVERIFY(succeeded(openTarget()));
+        QVERIFY(second.project().id == project.id);
+        QVERIFY(succeeded(status(bId)));
+
+        wave::MainWindow third(wave::makeDemonstrationProject());
+        auto c = std::make_unique<wave::WaveSuiteIntegration>(&third);
+        QVERIFY(c->start(options));
+        b.reset();
+        QVERIFY(c->start(options));
+        QVERIFY(providers().contains("wave"));
+        QCOMPARE(providers().size(), 2);
+        QVERIFY(succeeded(openTarget()));
+        QVERIFY(third.project().id == project.id);
+        c.reset();
+        QVERIFY(providers().isEmpty());
+        QVERIFY(runtime.waitForFinished(6000));
+        QCOMPARE(runtime.exitCode(), 0);
     }
 
     void startsRuntimeAndCleansUpAfterProviderDestruction()

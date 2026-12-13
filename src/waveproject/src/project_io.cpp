@@ -1,5 +1,6 @@
 #include "wave/project_io.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -17,6 +18,7 @@
 #include <filesystem>
 #include <initializer_list>
 #include <limits>
+#include <unordered_map>
 #include <utility>
 
 namespace wave {
@@ -160,6 +162,17 @@ std::optional<std::uint32_t> readWidth(
     return static_cast<std::uint32_t>(*parsed);
 }
 
+bool readFlag(const QJsonObject& object, const QString& field, QString& error, bool fallback)
+{
+    const auto value = object.value(field);
+    if (value.isUndefined()) return fallback;
+    if (!value.isBool()) {
+        error = QStringLiteral("Expected boolean field: %1").arg(field);
+        return fallback;
+    }
+    return value.toBool();
+}
+
 std::string readString(
     const QJsonObject& object,
     const QString& name,
@@ -270,7 +283,8 @@ std::optional<Lane> laneFromJson(const QJsonValue& value, QString& error)
     const auto width = readWidth(object.value(QStringLiteral("width")), QStringLiteral("width"), error);
     if (!width) return std::nullopt;
     lane.width = *width;
-    lane.isSigned = object.value(QStringLiteral("signed")).toBool(false);
+    lane.isSigned = readFlag(object, QStringLiteral("signed"), error, false);
+    if (!error.isEmpty()) return std::nullopt;
 
     const auto radixText = readString(
         object,
@@ -306,9 +320,8 @@ std::optional<Lane> laneFromJson(const QJsonValue& value, QString& error)
         false);
     if (!error.isEmpty()) return std::nullopt;
     lane.height = height.value_or(56);
-    lane.visible = object.contains(QStringLiteral("visible"))
-        ? object.value(QStringLiteral("visible")).toBool(true)
-        : true;
+    lane.visible = readFlag(object, QStringLiteral("visible"), error, true);
+    if (!error.isEmpty()) return std::nullopt;
     lane.groupId = readString(object, QStringLiteral("groupId"), error, false);
     if (!error.isEmpty()) return std::nullopt;
 
@@ -347,14 +360,29 @@ std::optional<Lane> laneFromJson(const QJsonValue& value, QString& error)
         object,
         {"id", "name", "kind", "width", "signed", "radix", "enumMap",
          "clockDomainId", "color", "height", "visible", "groupId", "segments"});
-    try {
-        normalizeSegments(lane, true);
-    } catch (const std::exception& exception) {
-        error = QStringLiteral("Invalid segments in lane %1: %2")
-                    .arg(qString(lane.name), QString::fromUtf8(exception.what()));
-        return std::nullopt;
-    }
     return lane;
+}
+
+// Segment IDs are scoped to a scenario. A merge in one lane can hide a
+// duplicate in another, so finish checking all IDs before moving any segments.
+std::vector<bool> lanesWithInvalidSegmentIds(const Scenario& scenario)
+{
+    std::vector<bool> invalid(scenario.lanes.size());
+    std::unordered_map<std::string_view, std::size_t> firstLane;
+    for (std::size_t i = 0; i < scenario.lanes.size(); ++i) {
+        for (const auto& segment : scenario.lanes[i].segments) {
+            if (segment.id.empty()) {
+                invalid[i] = true;
+                continue;
+            }
+            const auto [first, inserted] = firstLane.emplace(segment.id, i);
+            if (!inserted) {
+                invalid[first->second] = true;
+                invalid[i] = true;
+            }
+        }
+    }
+    return invalid;
 }
 
 EventAction defaultDrawingAction(const Event& event)
@@ -421,7 +449,8 @@ std::optional<Event> eventFromJson(const QJsonValue& value, QString& error)
         error,
         false);
     if (!error.isEmpty()) return std::nullopt;
-    event.waveformLinked = object.value(QStringLiteral("waveformLinked")).toBool(false);
+    event.waveformLinked = readFlag(object, QStringLiteral("waveformLinked"), error, false);
+    if (!error.isEmpty()) return std::nullopt;
     event.extensions = captureExtensions(
         object,
         {"id", "laneId", "timeTick", "action", "value",
@@ -621,6 +650,18 @@ std::optional<Scenario> scenarioFromJson(const QJsonValue& value, QString& error
         || !readArray(QStringLiteral("markers"), markerFromJson, scenario.markers)) {
         return std::nullopt;
     }
+    const auto invalid = lanesWithInvalidSegmentIds(scenario);
+    for (std::size_t i = 0; i < scenario.lanes.size(); ++i) {
+        auto& lane = scenario.lanes[i];
+        try {
+            normalizeSegments(lane, true, invalid[i]
+                ? SegmentIdentityPolicy::PreserveForAudit : SegmentIdentityPolicy::Normalize);
+        } catch (const std::exception& exception) {
+            error = QStringLiteral("Invalid segments in lane %1: %2")
+                        .arg(qString(lane.name), QString::fromUtf8(exception.what()));
+            return std::nullopt;
+        }
+    }
     scenario.extensions = captureExtensions(
         object,
         {"id", "name", "durationTick", "lanes", "events", "relations", "markers"});
@@ -748,42 +789,51 @@ JsonExtensions objectToExtensions(const QJsonValue& value, QString& error)
     return captureExtensions(value.toObject(), {});
 }
 
-void ensureStableIds(QJsonObject& root)
+template<typename Migrate>
+void migrateObjects(QJsonObject& parent, const QString& field, Migrate migrate)
 {
-    if (!root.value(QStringLiteral("projectId")).isString()
-        || root.value(QStringLiteral("projectId")).toString().isEmpty()) {
-        root.insert(QStringLiteral("projectId"), qString(makeStableId("project")));
+    // Leave malformed values intact for the normal project reader to reject.
+    const auto value = parent.value(field);
+    if (!value.isArray()) return;
+    auto items = value.toArray();
+    for (qsizetype i = 0; i < items.size(); ++i) {
+        if (!items.at(i).isObject()) continue;
+        auto item = items.at(i).toObject();
+        migrate(item);
+        items.replace(i, item);
     }
-    auto scenarios = root.value(QStringLiteral("scenarios")).toArray();
-    for (auto scenarioIndex = 0; scenarioIndex < scenarios.size(); ++scenarioIndex) {
-        auto scenario = scenarios.at(scenarioIndex).toObject();
-        if (!scenario.value(QStringLiteral("id")).isString()
-            || scenario.value(QStringLiteral("id")).toString().isEmpty()) {
-            scenario.insert(QStringLiteral("id"), qString(makeStableId("scenario")));
+    parent.insert(field, items);
+}
+
+void migrateLegacyObjects(QJsonObject& root, const QByteArray& source)
+{
+    // The same source bytes must yield the same selectors across CLI processes.
+    // A document-wide ordinal separates even identically named siblings.
+    const auto digest = QString::fromLatin1(
+        QCryptographicHash::hash(source, QCryptographicHash::Sha256).left(12).toHex());
+    qsizetype ordinal = 0;
+    const auto supplyId = [&](QJsonObject& object, const QString& field, const QString& kind) {
+        const auto id = object.value(field);
+        if (id.isUndefined() || (id.isString() && id.toString().isEmpty())) {
+            object.insert(field, kind + '-' + digest + '-' + QString::number(ordinal++));
         }
+    };
+    supplyId(root, QStringLiteral("projectId"), QStringLiteral("project"));
+    migrateObjects(root, QStringLiteral("scenarios"), [&](QJsonObject& scenario) {
+        supplyId(scenario, QStringLiteral("id"), QStringLiteral("scenario"));
         if (scenario.contains(QStringLiteral("duration"))
             && !scenario.contains(QStringLiteral("durationTick"))) {
             scenario.insert(QStringLiteral("durationTick"), scenario.take(QStringLiteral("duration")));
         }
-        auto lanes = scenario.value(QStringLiteral("lanes")).toArray();
-        for (auto laneIndex = 0; laneIndex < lanes.size(); ++laneIndex) {
-            auto lane = lanes.at(laneIndex).toObject();
-            if (!lane.value(QStringLiteral("id")).isString()
-                || lane.value(QStringLiteral("id")).toString().isEmpty()) {
-                lane.insert(QStringLiteral("id"), qString(makeStableId("lane")));
-            }
+        migrateObjects(scenario, QStringLiteral("lanes"), [&](QJsonObject& lane) {
+            supplyId(lane, QStringLiteral("id"), QStringLiteral("lane"));
             if (lane.contains(QStringLiteral("displayName"))
                 && !lane.contains(QStringLiteral("name"))) {
                 lane.insert(QStringLiteral("name"), lane.take(QStringLiteral("displayName")));
             }
             if (!lane.contains(QStringLiteral("width"))) lane.insert(QStringLiteral("width"), 1);
-            auto segments = lane.value(QStringLiteral("segments")).toArray();
-            for (auto segmentIndex = 0; segmentIndex < segments.size(); ++segmentIndex) {
-                auto segment = segments.at(segmentIndex).toObject();
-                if (!segment.value(QStringLiteral("id")).isString()
-                    || segment.value(QStringLiteral("id")).toString().isEmpty()) {
-                    segment.insert(QStringLiteral("id"), qString(makeStableId("segment")));
-                }
+            migrateObjects(lane, QStringLiteral("segments"), [&](QJsonObject& segment) {
+                supplyId(segment, QStringLiteral("id"), QStringLiteral("segment"));
                 if (segment.contains(QStringLiteral("start"))
                     && !segment.contains(QStringLiteral("startTick"))) {
                     segment.insert(QStringLiteral("startTick"), segment.take(QStringLiteral("start")));
@@ -792,44 +842,35 @@ void ensureStableIds(QJsonObject& root)
                     && !segment.contains(QStringLiteral("endTick"))) {
                     segment.insert(QStringLiteral("endTick"), segment.take(QStringLiteral("end")));
                 }
-                segments.replace(segmentIndex, segment);
-            }
-            lane.insert(QStringLiteral("segments"), segments);
-            lanes.replace(laneIndex, lane);
-        }
-        scenario.insert(QStringLiteral("lanes"), lanes);
-        scenarios.replace(scenarioIndex, scenario);
-    }
-    root.insert(QStringLiteral("scenarios"), scenarios);
+            });
+        });
+    });
 }
 
-bool migrateRoot(QJsonObject& root, const int version, QStringList& warnings)
+QString migrateRoot(QJsonObject& root, const int version, const QByteArray& source)
 {
-    if (version == Project::CurrentSchemaVersion) {
-        return false;
-    }
     if (version != 0) {
-        return false;
+        return QStringLiteral("No migration path exists from schema version %1").arg(version);
     }
 
-    if (root.contains(QStringLiteral("id")) && !root.contains(QStringLiteral("projectId"))) {
+    const auto projectId = root.value(QStringLiteral("projectId"));
+    if (root.contains(QStringLiteral("id"))
+        && (projectId.isUndefined() || (projectId.isString() && projectId.toString().isEmpty()))) {
         root.insert(QStringLiteral("projectId"), root.take(QStringLiteral("id")));
     }
-    auto timebase = root.value(QStringLiteral("timebase")).toObject();
-    if (timebase.contains(QStringLiteral("baseUnitPs"))
-        && !timebase.contains(QStringLiteral("picosecondsPerTick"))) {
-        timebase.insert(
-            QStringLiteral("picosecondsPerTick"),
-            timebase.take(QStringLiteral("baseUnitPs")));
+    const auto timebaseValue = root.value(QStringLiteral("timebase"));
+    if (timebaseValue.isUndefined() || timebaseValue.isObject()) {
+        auto timebase = timebaseValue.toObject();
+        if (!timebase.contains(QStringLiteral("picosecondsPerTick"))) {
+            timebase.insert(QStringLiteral("picosecondsPerTick"),
+                timebase.contains(QStringLiteral("baseUnitPs"))
+                    ? timebase.take(QStringLiteral("baseUnitPs")) : QJsonValue(QStringLiteral("1")));
+        }
+        root.insert(QStringLiteral("timebase"), timebase);
     }
-    if (!timebase.contains(QStringLiteral("picosecondsPerTick"))) {
-        timebase.insert(QStringLiteral("picosecondsPerTick"), QStringLiteral("1"));
-    }
-    root.insert(QStringLiteral("timebase"), timebase);
-    ensureStableIds(root);
+    migrateLegacyObjects(root, source);
     root.insert(QStringLiteral("schemaVersion"), Project::CurrentSchemaVersion);
-    warnings.append(QStringLiteral("Migrated project schema from version 0 to version 1"));
-    return true;
+    return {};
 }
 
 QJsonObject projectToJson(const Project& project)
@@ -954,7 +995,7 @@ ProjectLoadResult deserializeProject(const QByteArray& data)
         root.value(QStringLiteral("schemaVersion")),
         QStringLiteral("schemaVersion"),
         versionError,
-        false);
+        root.contains(QStringLiteral("schemaVersion")));
     if (!version && !versionError.isEmpty()) {
         result.error = versionError;
         return result;
@@ -967,12 +1008,10 @@ ProjectLoadResult deserializeProject(const QByteArray& data)
         return result;
     }
     if (sourceVersion < Project::CurrentSchemaVersion) {
-        result.migrated = migrateRoot(root, sourceVersion, result.warnings);
-        if (!result.migrated) {
-            result.error = QStringLiteral("No migration path exists from schema version %1")
-                               .arg(sourceVersion);
-            return result;
-        }
+        result.error = migrateRoot(root, sourceVersion, data);
+        if (!result.error.isEmpty()) return result;
+        result.migrated = true;
+        result.warnings.append(QStringLiteral("Migrated project schema from version 0 to version 1"));
     }
 
     QString modelError;

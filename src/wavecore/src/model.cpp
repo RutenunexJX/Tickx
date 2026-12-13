@@ -708,11 +708,17 @@ char clockValueAt(
 
 void normalizeSegments(
     Lane& lane,
-    const bool allowInvalidValues)
+    const bool allowInvalidValues,
+    const SegmentIdentityPolicy identities)
 {
-    for (auto& segment : lane.segments) {
-        if (segment.id.empty()) {
-            segment.id = makeStableId("segment");
+    const bool preserve = identities == SegmentIdentityPolicy::PreserveForAudit;
+    for (std::size_t index = 0; index < lane.segments.size(); ++index) {
+        auto& segment = lane.segments[index];
+        if (preserve) {
+            segment.sourceIndex = index;
+        } else {
+            segment.sourceIndex.reset();
+            if (segment.id.empty()) segment.id = makeStableId("segment");
         }
         if (segment.start < 0 || segment.end <= segment.start) {
             throw std::invalid_argument("segment interval is invalid");
@@ -741,6 +747,7 @@ void normalizeSegments(
         }) != segments.end()) {
         throw std::invalid_argument("segments overlap");
     }
+    if (preserve) return;
     std::size_t retained = 0;
     for (auto& segment : segments) {
         if (retained > 0) {

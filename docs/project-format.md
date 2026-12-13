@@ -112,6 +112,10 @@ Lane 的 `kind` 为 `clock`、`bit`、`bus`、`enum`、`transaction`、`event` �
 `group`。主要字段包括 `id`、`name`、`width`、`signed`、`radix`、`enumMap`、
 `clockDomainId`、`color`、`height`、`visible`、`groupId` 和 `segments`。
 
+当前格式和旧格式均允许省略 Lane 的 `signed`、`visible` 和 Event 的 `waveformLinked`，
+默认值依次为 `false`、`true`、`false`。填写时必须使用 JSON 布尔值。字符串、数字、
+对象、数组和 `null` 均会导致读取失败，错误信息会标明字段名。
+
 `group` lane 是稳定 ID 容器，不包含 Segment 或 Event。普通 lane 的 `groupId` 必须
 引用同一 Scenario 中 `kind=group` 的 lane。成员通过稳定 ID 引用分组，重命名会保留成员关系。
 桌面读取工程中的显示属性，并为 `visible=false` 的信号或分组提供恢复入口。
@@ -220,7 +224,10 @@ comparison  := "==" | "!=" | "===" | "!=="
 - `timebase.baseUnitPs` 迁移为 `timebase.picosecondsPerTick`。
 - `duration/start/end` 迁移为相应 `*Tick` 字段。
 - `displayName` 迁移为 `name`。
-- 缺失的 Project、Scenario、Lane、Segment ID 生成稳定 ID。
+- 缺失或为空字符串的 Project、Scenario、Lane、Segment ID，根据源文件摘要、对象类型及遍历顺序补齐。已有的非空 ID 保持不变。
+
+省略 `schemaVersion` 的工程按版本 0 读取。迁移只为允许省略的字段补默认值。
+若已有的 `timebase`、场景或信号集合、波形段集合、ID 等字段类型错误，读取失败，原文件保持不变。
 
 高于当前版本的工程会被拒绝，避免旧应用覆盖未知的新语义。
 

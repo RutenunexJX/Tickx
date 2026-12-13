@@ -166,6 +166,9 @@ Scenario ID 再由工程 ID、Scenario 名与 End 确定；跨系统需要固定
 `inspect` 输出工程、timebase、ClockDomain、Scenario、Lane、Segment、Event、
 Relation、Marker 和链接资源。`--scenario` 只过滤返回的 Scenario，
 不会删除工程级上下文。稳定 ID、源文件绝对路径与 `sourceSha256` 可直接用于后续编辑。
+版本 0 或省略版本号的工程在源文件字节不变时，重复读取会得到相同的补全 ID。
+写回版本 1 后这些 ID 随工程保存。旧文件若在写回前被外部修改或重新排版，请重新执行
+`inspect` 获取当前的 ID 和 `sourceSha256`。
 只需要定位信号时使用 `--summary`：它保留工程、时钟、Scenario 与 Lane 的稳定 ID、类型、
 宽度和计数，但省略 Segment、Event、Relation、Marker 与扩展载荷，避免自动化调用读取整份
 波形。
@@ -282,6 +285,9 @@ waveform edge 均返回稳定问题代码。两个端点都可按 Lane/时刻重
 Event、Relation 与 Marker 八类核心对象的稳定 ID。空 ID 返回 `missing-stable-id`，同一作用域
 重复返回 `duplicate-stable-id`；每项包含 `objectKind`、数组索引 `path`、`stableId`、
 `idCount` 以及可用的 `scenarioIndex`、`laneIndex` 和对象索引，调用方不必从错误文本反推位置。
+同一 Scenario 中不同 Lane 的 Segment 共享 ID 作用域。对于空 ID 或重复 ID，
+`validate` 的 `path` 和 `objectIndex` 指向输入文件中的原始数组下标。时间排序和相邻同值段的合并
+不会掩盖这些错误。仅修改场景名称无法消除这类错误，`apply` 会拒绝写入。
 
 `identitySummary` 返回 `valid`、问题数、受影响对象数、空 ID 数及重复 ID 对象数；
 Marker 还使用与 `markers` 查询相同的名称和几何规则。空名称、大小写不敏感的重复名称、
