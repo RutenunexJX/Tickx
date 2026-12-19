@@ -7,11 +7,13 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QDir>
+#include <QInputDialog>
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QScrollBar>
 #include <QSignalSpy>
 #include <QTest>
+#include <QTimer>
 #include <QToolButton>
 
 #include <algorithm>
@@ -90,14 +92,31 @@ struct Fixture {
     }
 
     wave::Lane& lane(const int index = 1) { return project.scenarios.front().lanes.at(index); }
+
+    void prepareMeasure()
+    {
+        project.clockDomains.clear();
+        auto& scenario = project.scenarios.front();
+        scenario.duration = 1000;
+        auto bit = lane();
+        bit.clockDomainId.clear();
+        scenario.lanes = {bit};
+        canvas.setDocument(&project, &scenario, &commands);
+        canvas.setTool(wave::WaveCanvas::Tool::Marker);
+        canvas.resize(1000 + canvas.signalHeaderWidth() + 2, 320);
+        canvas.viewport()->resize(1000 + canvas.signalHeaderWidth(), 280);
+        canvas.fitScenario();
+        scale = 1.0;
+    }
 };
 
-void mouse(wave::WaveCanvas& canvas, const QEvent::Type type, const QPoint point)
+void mouse(wave::WaveCanvas& canvas, const QEvent::Type type, const QPoint point,
+           Qt::KeyboardModifiers modifiers = Qt::NoModifier)
 {
     const auto release = type == QEvent::MouseButtonRelease;
     QMouseEvent event(type, QPointF(point), QPointF(canvas.viewport()->mapToGlobal(point)),
         type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
-        release ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+        release ? Qt::NoButton : Qt::LeftButton, modifiers);
     QCoreApplication::sendEvent(canvas.viewport(), &event);
     QCoreApplication::processEvents();
 }
@@ -143,6 +162,251 @@ void savePreview(wave::WaveCanvas& canvas, const QString& name)
 class CanvasEditRegressionTest final : public QObject {
     Q_OBJECT
 private slots:
+    void resizeNearestLockedEndpoint()
+    {
+        // The existing seven-pixel snap radius attracts releases near tick 160.
+        for (const auto& [width, snappedEnd] : std::vector<std::pair<int, int>>{
+                 {1, 151}, {3, 160}, {5, 160}, {7, 160}, {8, 160}, {10, 160}, {30, 180}, {200, 350}}) {
+            Fixture f;
+            f.prepareMeasure();
+            auto& markers = f.project.scenarios.front().markers;
+            const auto left = f.point(100, 0);
+            const auto right = f.point(100 + width, 0);
+            mouse(f.canvas, QEvent::MouseButtonPress, left, Qt::ControlModifier);
+            mouse(f.canvas, QEvent::MouseMove, right, Qt::ControlModifier);
+            mouse(f.canvas, QEvent::MouseButtonRelease, right, Qt::ControlModifier);
+            QCOMPARE(markers.size(), std::size_t{1});
+            const auto original = markers.front();
+            QCOMPARE(original.start, 100);
+            QCOMPARE(original.end, 100 + width);
+            for (const bool end : {true, false}) {
+                const auto edge = end ? right : left;
+                const auto target = edge + QPoint(end ? 50 : -45, 0);
+                mouse(f.canvas, QEvent::MouseButtonPress, edge);
+                mouse(f.canvas, QEvent::MouseMove, target);
+                mouse(f.canvas, QEvent::MouseButtonRelease, target);
+                QCOMPARE(markers.front().start, end ? 100 : 55);
+                QCOMPARE(markers.front().end, end ? snappedEnd : 100 + width);
+                const auto resized = markers.front();
+                QVERIFY(f.commands.undo());
+                QCOMPARE(markers.front(), original);
+                QVERIFY(f.commands.redo());
+                QCOMPARE(markers.front(), resized);
+                QVERIFY(f.commands.undo());
+            }
+        }
+    }
+
+    void lockedEndpointClickDoesNotResize()
+    {
+        Fixture f;
+        auto& markers = f.project.scenarios.front().markers;
+        wave::Marker marker;
+        marker.id = "marker";
+        marker.kind = wave::MarkerKind::Interval;
+        marker.start = 100;
+        marker.end = 300;
+        markers.push_back(marker);
+        f.prepareMeasure();
+        QSignalSpy edited(&f.canvas, &wave::WaveCanvas::modelEdited);
+        const auto state = f.commands.stateId();
+        for (const int endpoint : {100, 300}) {
+            for (const int offset : {-8, -7, -4, -1, 0, 1, 4, 7, 8}) {
+                click(f.canvas, f.point(endpoint + offset, 0));
+                QCOMPARE(markers.front(), marker);
+            }
+        }
+        // A stationary press must not move an unsnapped endpoint to a grid line.
+        marker.end = 114;
+        markers.front() = marker;
+        f.canvas.refreshModel();
+        click(f.canvas, f.point(114, 0));
+        QCOMPARE(markers.front(), marker);
+        mouse(f.canvas, QEvent::MouseButtonPress, f.point(114, 0), Qt::AltModifier);
+        mouse(f.canvas, QEvent::MouseButtonRelease, f.point(114, 0));
+        QCOMPARE(markers.front(), marker);
+        QCOMPARE(f.commands.stateId(), state);
+        QVERIFY(!f.commands.canUndo());
+        QCOMPARE(edited.count(), 0);
+    }
+
+    void measureDoubleClickDoesNotEditBus()
+    {
+        Fixture f;
+        f.prepareMeasure();
+        auto& lane = f.lane(0);
+        lane.kind = wave::LaneKind::Bus;
+        lane.width = 8;
+        lane.radix = wave::Radix::Hexadecimal;
+        lane.segments = {{"seed", 0, 1000, "0", {}}};
+        f.canvas.refreshModel();
+        f.canvas.setAsynchronousEditing(true);
+        const auto before = f.project;
+        QSignalSpy edited(&f.canvas, &wave::WaveCanvas::modelEdited);
+        const auto position = f.point(200, 0);
+        click(f.canvas, position);
+        bool prompted = false;
+        QTimer guard;
+        guard.setSingleShot(true);
+        connect(&guard, &QTimer::timeout, &f.canvas, [&] {
+            if (auto* input = f.canvas.findChild<QInputDialog*>()) {
+                prompted = true;
+                input->reject();
+            }
+        });
+        guard.start(0);
+        mouse(f.canvas, QEvent::MouseButtonDblClick, position);
+        mouse(f.canvas, QEvent::MouseButtonRelease, position);
+        QVERIFY(!prompted);
+        QCOMPARE(f.canvas.tool(), wave::WaveCanvas::Tool::Marker);
+        QCOMPARE(f.canvas.movableCursorTick(), std::optional<wave::Tick>{200});
+        QCOMPARE(f.project, before);
+        QVERIFY(!f.commands.canUndo());
+        QCOMPARE(edited.count(), 0);
+    }
+
+    void rangeDragPreservesSparseSelection()
+    {
+        for (const auto grab : {0, 2}) {
+            for (const auto vertical : {false, true}) {
+                Fixture f;
+                f.prepareMeasure();
+                auto& scenario = f.project.scenarios.front();
+                scenario.duration = 100;
+                scenario.lanes.resize(3, scenario.lanes.front());
+                for (int i = 0; i < 3; ++i) {
+                    auto& lane = f.lane(i);
+                    lane.id = lane.name = std::string(1, 'A' + i);
+                    const int start = i == 0 ? 20 : i == 1 ? 70 : 10;
+                    wave::setSegmentRange(lane, start, start + 10, "1", "pulse-" + lane.id);
+                    wave::synchronizeLaneEventsFromSegments(scenario, lane.id);
+                }
+                const auto original = scenario;
+                f.canvas.setTool(wave::WaveCanvas::Tool::WaveEdit);
+                f.canvas.refreshModel();
+                f.canvas.fitScenario();
+                f.scale = 10;
+                f.canvas.selectLaneHeaders({"A", "C"}, "A");
+                f.canvas.selectEntireTimeline();
+                const auto source = f.point(40, grab);
+                const auto target = f.point(50, vertical ? 1 : grab);
+                mouse(f.canvas, QEvent::MouseButtonPress, source);
+                mouse(f.canvas, QEvent::MouseMove, target);
+                const QStringList expected = !vertical ? QStringList{"A", "C"}
+                    : grab == 0 ? QStringList{"B", "C"} : QStringList{"A", "B"};
+                QCOMPARE(f.canvas.waveEditRangeTransferTargetLaneIds(), expected);
+                QVERIFY(f.canvas.waveEditRangeTransferTargetValid());
+                mouse(f.canvas, QEvent::MouseButtonRelease, target);
+                QCOMPARE(f.canvas.selectedLaneIds(), expected);
+                const int first = vertical && grab == 0 ? 1 : 0;
+                const int last = vertical && grab == 2 ? 1 : 2;
+                QCOMPARE(f.lane(first).segments.size(), std::size_t{1});
+                QCOMPARE(f.lane(first).segments.front().start, 30);
+                QCOMPARE(f.lane(last).segments.size(), std::size_t{1});
+                QCOMPARE(f.lane(last).segments.front().start, 20);
+                if (!vertical) QCOMPARE(f.lane(1), original.lanes[1]);
+                else QVERIFY(f.lane(grab).segments.empty());
+                const auto moved = scenario;
+                QVERIFY(f.commands.undo());
+                QCOMPARE(scenario, original);
+                QVERIFY(f.commands.redo());
+                QCOMPARE(scenario, moved);
+            }
+        }
+    }
+
+    void rangeRelationWarningMatchesCommittedEdges()
+    {
+        for (bool clear : {false, true}) {
+            for (bool keep : {false, true}) {
+                Fixture f;
+                f.prepareMeasure();
+                auto& scenario = f.project.scenarios.front();
+                auto second = f.lane(0);
+                second.id = second.name = "target";
+                scenario.lanes.push_back(second);
+                auto& source = f.lane(0);
+                wave::setSegmentRange(source, 0, clear ? 10 : 5, clear || keep ? "1" : "0", "seed");
+                wave::setSegmentRange(source, 10, 20, clear ? "0" : "1", "edge");
+                wave::setSegmentRange(f.lane(1), 30, 40, "1", "target-edge");
+                wave::synchronizeLaneEventsFromSegments(scenario, source.id);
+                wave::synchronizeLaneEventsFromSegments(scenario, second.id);
+                wave::Relation link;
+                link.id = "link";
+                link.maximumDelay = 60;
+                for (const auto& event : scenario.events) {
+                    if (event.tick == 10) link.sourceEventId = event.id;
+                    if (event.tick == 30) link.targetEventId = event.id;
+                }
+                QVERIFY(!link.sourceEventId.empty() && !link.targetEventId.empty());
+                scenario.relations.push_back(link);
+                const auto before = scenario;
+                f.canvas.setTool(wave::WaveCanvas::Tool::WaveEdit);
+                f.canvas.refreshModel();
+                f.canvas.setAsynchronousEditing(true);
+                f.canvas.selectLaneHeaders({"bit"}, "bit");
+                QVERIFY(f.canvas.setExplicitTimeRange(std::pair<wave::Tick, wave::Tick>{0, clear && keep ? 5 : 10}));
+                const auto status = clear ? f.canvas.selectedRangeClearAvailability()
+                                          : f.canvas.selectedRangeRepeatAvailability();
+                QVERIFY(status.first);
+                QVERIFY2(status.second.contains(keep ? "No Relation will be removed" : "removes 1 relation"),
+                         qPrintable(status.second));
+                QCOMPARE(scenario, before);
+                QVERIFY(!f.commands.canUndo());
+                QTest::keyClick(&f.canvas, clear ? Qt::Key_Delete : Qt::Key_D,
+                                clear ? Qt::NoModifier : Qt::ControlModifier);
+                const auto after = scenario;
+                if (keep) QCOMPARE(after.relations, before.relations);
+                else QVERIFY(after.relations.empty());
+                QVERIFY(f.commands.undo());
+                QCOMPARE(scenario, before);
+                QVERIFY(f.commands.redo());
+                QCOMPARE(scenario, after);
+            }
+        }
+    }
+
+    void repeatDistinguishesReservedBusZero()
+    {
+        Fixture f;
+        f.prepareMeasure();
+        auto& scenario = f.project.scenarios.front();
+        auto& bus = f.lane(0);
+        bus.kind = wave::LaneKind::Bus;
+        bus.width = 4;
+        const wave::JsonExtensions reserved{{"waveWorkbench.busPreset", R"("reserved")"}};
+        wave::setSegmentRange(bus, 10, 20, "0b0000", "normal");
+        wave::setSegmentRange(bus, 20, 30, "0b0000", "reserved", reserved);
+        wave::setSegmentRange(bus, 40, 60, "0b0000", "following", reserved);
+        wave::synchronizeLaneEventsFromSegments(scenario, bus.id);
+        const auto before = scenario;
+        f.canvas.setTool(wave::WaveCanvas::Tool::WaveEdit);
+        f.canvas.refreshModel();
+        f.canvas.setAsynchronousEditing(true);
+        f.canvas.selectLaneHeaders({"bit"}, "bit");
+        const auto range = std::pair<wave::Tick, wave::Tick>{0, 30};
+        QVERIFY(f.canvas.setExplicitTimeRange(range));
+        QVERIFY(f.canvas.selectedRangeRepeatAvailability().first);
+        QCOMPARE(scenario, before);
+        QTest::keyClick(&f.canvas, Qt::Key_D, Qt::ControlModifier);
+        const auto after = scenario;
+        const auto& segments = after.lanes.front().segments;
+        QCOMPARE(segments.size(), std::size_t{4});
+        QCOMPARE(segments[2].start, 40);
+        QCOMPARE(segments[2].end, 50);
+        QCOMPARE(segments[2].value, "0b0000");
+        QVERIFY(segments[2].extensions.empty());
+        QCOMPARE(segments[3].start, 50);
+        QCOMPARE(segments[3].end, 60);
+        QCOMPARE(segments[3].extensions, reserved);
+        QVERIFY(f.canvas.setExplicitTimeRange(range));
+        QVERIFY(!f.canvas.selectedRangeRepeatAvailability().first);
+        QVERIFY(f.commands.undo());
+        QCOMPARE(scenario, before);
+        QVERIFY(f.commands.redo());
+        QCOMPARE(scenario, after);
+    }
+
     void randomFillKeepsClocksBoundsAndUndo()
     {
         Fixture f;
@@ -346,6 +610,37 @@ private slots:
         savePreview(f.canvas, QStringLiteral("bit-toggle-no-phantom-edge"));
     }
 
+    void fitShortAsyncSelection()
+    {
+        using wave::Tick;
+        for (int width : {900, 1200}) {
+            Fixture f;
+            f.prepareMeasure();
+            auto& canvas = f.canvas;
+            canvas.viewport()->resize(width + canvas.signalHeaderWidth(), 280);
+            canvas.setTool(wave::WaveCanvas::Tool::WaveEdit);
+            canvas.setAsynchronousEditing(true);
+            canvas.selectLaneHeaders({"bit"}, "bit");
+            const auto before = f.project;
+            for (Tick span : {1, 3, 8, 9, 10, 20, 250}) {
+                const auto range = std::make_pair(Tick{100}, 100 + span);
+                QVERIFY(canvas.setExplicitTimeRange(range));
+                QVERIFY(canvas.fitSelection());
+                QCOMPARE(canvas.visibleTimeRange(), range);
+                QVERIFY(canvas.hasExplicitRangeSelection());
+                QCOMPARE(canvas.selectedTimeRange().value(), range);
+                if (span == 1) {
+                    canvas.zoomIn();
+                    QCOMPARE(canvas.visibleTimeRange(), range);
+                }
+                canvas.fitScenario();
+                QCOMPARE(canvas.visibleTimeRange(), std::make_pair(Tick{0}, Tick{1000}));
+            }
+            QCOMPARE(f.project, before);
+            QVERIFY(!f.commands.canUndo());
+        }
+    }
+
     void longTimelineFitAndPosition()
     {
         using wave::Tick;
@@ -362,7 +657,7 @@ private slots:
             canvas.fitScenario();
             QCoreApplication::processEvents();
             QCOMPARE(canvas.visibleTimeRange(), std::make_pair(Tick{0}, duration));
-            for (Tick span : {Tick{10'000}, Tick{100'000'000}}) {
+            for (Tick span : {Tick{1}, Tick{3}, Tick{8}, Tick{10'000}, Tick{100'000'000}}) {
                 for (Tick start : {Tick{20'000}, duration / 2, duration - span}) {
                     QVERIFY(canvas.setVisibleTimeRange(start, start + span));
                     QCoreApplication::processEvents();
@@ -825,7 +1120,14 @@ private slots:
         const auto loaded = wave::deserializeProject(serialized);
         QVERIFY2(loaded.ok(), qPrintable(loaded.error));
         QCOMPARE(loaded.project->scenarios.front().lanes.at(2).segments, f.lane(2).segments);
-        const auto images = wave::generateArtifactBundle(f.project, f.project.scenarios.front());
+        const auto narrow = wave::generateArtifactBundle(f.project, f.project.scenarios.front());
+        QVERIFY2(narrow.ok(), qPrintable(narrow.error));
+        QVERIFY(narrow.artifacts->svg.contains("IDLE"));
+        QVERIFY(!narrow.artifacts->svg.contains("IDLE, DATA *4;"));
+        wave::ExportOptions detail;
+        detail.start = 10;
+        detail.end = 20;
+        const auto images = wave::generateArtifactBundle(f.project, f.project.scenarios.front(), detail);
         QVERIFY2(images.ok(), qPrintable(images.error));
         QVERIFY(images.artifacts->svg.contains("IDLE, DATA *4"));
         QVERIFY(!images.artifacts->svg.contains("text:IDLE"));

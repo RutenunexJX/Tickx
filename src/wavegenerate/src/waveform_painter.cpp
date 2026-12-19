@@ -1,6 +1,7 @@
 #include "wave/waveform_painter.h"
 
 #include <QCoreApplication>
+#include <QPaintEngine>
 #include <QPainter>
 
 #include <algorithm>
@@ -123,6 +124,31 @@ void WaveformPainter::drawLane(QPainter& painter, const Lane& lane, const QRect&
     }
 }
 
+// QSvgGenerator does not emit the painter's clip rectangle. Clock paths are
+// open polylines ordered by x, including vertical edges and sloped ramps.
+static QPainterPath visibleClockPath(const QPainterPath& path, const QRect& rect)
+{
+    const auto left = rect.left();
+    const auto right = rect.left() + rect.width();
+    QPainterPath result;
+    for (int i = 1; i < path.elementCount(); ++i) {
+        const QPointF a = path.elementAt(i - 1);
+        const QPointF b = path.elementAt(i);
+        if (b.x() < left) continue;
+        if (a.x() > right) break;
+        const auto crossing = [&](qreal x) {
+            return QPointF(x, a.y() + (b.y() - a.y()) * (x - a.x()) / (b.x() - a.x()));
+        };
+        if (result.isEmpty()) result.moveTo(a.x() < left ? crossing(left) : a);
+        if (b.x() > right) {
+            result.lineTo(crossing(right));
+            break;
+        }
+        result.lineTo(b);
+    }
+    return result;
+}
+
 void WaveformPainter::drawClock(
     QPainter& painter,
     const Lane& lane,
@@ -242,6 +268,9 @@ void WaveformPainter::drawClock(
         path.lineTo(fallingX-ramp, highY);
         path.lineTo(fallingX+ramp, lowY);
         path.lineTo(nextX-ramp, lowY);
+    }
+    if (painter.paintEngine()->type() == QPaintEngine::SVG) {
+        path = visibleClockPath(path, rect);
     }
     if (style.halo) {
         auto glow = style.color;
@@ -467,12 +496,13 @@ void WaveformPainter::drawBusSegments(
         }
         if (right - left > 28) {
             painter.setPen(ink);
-            painter.drawText(
-                QRect(left + bevel + 4, top, right - left - 2 * bevel - 8, bottom - top),
-                Qt::AlignCenter,
-                presetLabel.isEmpty()
-                    ? displayLaneValue(lane, iterator->value)
-                    : presetLabel);
+            const QRect labelRect(left + bevel + 4, top, right - left - 2 * bevel - 8, bottom - top);
+            auto label = presetLabel.isEmpty() ? displayLaneValue(lane, iterator->value) : presetLabel;
+            if (painter.paintEngine()->type() == QPaintEngine::SVG) {
+                label = painter.fontMetrics().elidedText(label, Qt::ElideRight, labelRect.width());
+                if (label == QStringLiteral("…") || label == QStringLiteral("...")) label.clear();
+            }
+            if (!label.isEmpty()) painter.drawText(labelRect, Qt::AlignCenter, label);
         }
         cursor = std::max(cursor, segmentEnd);
     }

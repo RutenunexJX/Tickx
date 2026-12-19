@@ -843,7 +843,7 @@ StableIdentityAudit auditStableIdentities(
                  segmentIndex < lane.segments.size();
                  ++segmentIndex) {
                 const auto& segment = lane.segments.at(segmentIndex);
-                const auto sourceIndex = segment.sourceIndex.value_or(segmentIndex);
+                const auto sourceIndex = segment.inputIndex(segmentIndex);
                 addCandidate(
                     scenarioScope + "/segment",
                     QStringLiteral("segment"),
@@ -1064,8 +1064,7 @@ std::optional<std::string> requiredString(
 bool enumMapField(
     const QJsonObject& object,
     const QString& name,
-    const std::uint32_t width,
-    const bool isSigned,
+    const Lane& lane,
     std::map<std::string, std::string>& result,
     QString& error)
 {
@@ -1078,9 +1077,10 @@ bool enumMapField(
     }
 
     Lane encodedLane;
-    encodedLane.kind = LaneKind::Bus;
-    encodedLane.width = width;
-    encodedLane.isSigned = isSigned;
+    encodedLane.kind = LaneKind::Enum;
+    encodedLane.width = lane.width;
+    encodedLane.isSigned = lane.isSigned;
+    encodedLane.radix = lane.radix;
     result.clear();
     const auto entries = value.toObject();
     for (auto iterator = entries.begin(); iterator != entries.end(); ++iterator) {
@@ -1104,7 +1104,7 @@ bool enumMapField(
             error = QStringLiteral(
                 "Enum value for symbol '%1' is invalid for width %2: %3")
                         .arg(symbol)
-                        .arg(width)
+                        .arg(lane.width)
                         .arg(QString::fromStdString(validation.error));
             return false;
         }
@@ -3230,8 +3230,7 @@ bool applyUpdateSignal(
         if (!enumMapField(
                 operation,
                 QStringLiteral("enumMap"),
-                replacement.width,
-                replacement.isSigned,
+                replacement,
                 replacement.enumMap,
                 error)) {
             return false;
@@ -3654,8 +3653,7 @@ bool applyAddSignal(
         if (!enumMapField(
                 operation,
                 QStringLiteral("enumMap"),
-                lane.width,
-                lane.isSigned,
+                lane,
                 lane.enumMap,
                 error)) {
             return false;
@@ -6397,14 +6395,22 @@ bool addWaveformValidationContext(
             .arg(
                 static_cast<qulonglong>(
                     *laneIndex));
-    const auto path =
-        segmentIndex
-        ? lanePath
-              + QStringLiteral(".segments[%1].value")
-                    .arg(
-                        static_cast<qulonglong>(
-                            *segmentIndex))
-        : lanePath + QStringLiteral(".segments");
+    auto objectIndex = *laneIndex;
+    QJsonArray paths;
+    if (segmentIndex) {
+        const auto& segment = lane.segments.at(*segmentIndex);
+        objectIndex = segment.inputIndex(*segmentIndex);
+        const auto valuePath = [&lanePath](std::size_t index) {
+            return lanePath + QStringLiteral(".segments[%1].value")
+                                  .arg(static_cast<qulonglong>(index));
+        };
+        paths.append(valuePath(objectIndex));
+        for (std::size_t i = 1; i < segment.sourceIndices.size(); ++i) {
+            paths.append(valuePath(segment.sourceIndices[i]));
+        }
+    } else {
+        paths.append(lanePath + QStringLiteral(".segments"));
+    }
     QJsonObject context{
         {QStringLiteral("laneId"),
          QString::fromStdString(lane.id)},
@@ -6456,12 +6462,9 @@ bool addWaveformValidationContext(
         static_cast<qint64>(*laneIndex));
     issue.insert(
         QStringLiteral("objectIndex"),
-        static_cast<qint64>(
-            segmentIndex.value_or(*laneIndex)));
-    issue.insert(QStringLiteral("path"), path);
-    issue.insert(
-        QStringLiteral("paths"),
-        QJsonArray{path});
+        static_cast<qint64>(objectIndex));
+    issue.insert(QStringLiteral("path"), paths.first());
+    issue.insert(QStringLiteral("paths"), paths);
     issue.insert(
         QStringLiteral("repairProperties"),
         QJsonArray{

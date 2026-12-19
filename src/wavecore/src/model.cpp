@@ -32,15 +32,6 @@ std::string lowerCopy(const std::string_view text)
     return result;
 }
 
-std::string upperCopy(const std::string_view text)
-{
-    std::string result(text);
-    std::transform(result.begin(), result.end(), result.begin(), [](const unsigned char character) {
-        return static_cast<char>(std::toupper(character));
-    });
-    return result;
-}
-
 bool containsOnly(const std::string_view text, const std::string_view allowed)
 {
     return !text.empty()
@@ -49,13 +40,13 @@ bool containsOnly(const std::string_view text, const std::string_view allowed)
            });
 }
 
-std::string removeSeparators(const std::string_view text)
+std::string normalizedDigits(const std::string_view text)
 {
     std::string result;
     result.reserve(text.size());
     for (const auto character : text) {
         if (character != '_' && !std::isspace(static_cast<unsigned char>(character))) {
-            result.push_back(character);
+            result.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(character))));
         }
     }
     return result;
@@ -83,129 +74,37 @@ std::optional<std::uint64_t> parseUnsigned(const std::string_view text, const in
     return value;
 }
 
-std::optional<std::string> digitsToBits(
-    std::string digits,
-    const int base,
-    const std::uint32_t width,
-    const bool isSigned)
+unsigned digitValue(const char digit)
 {
-    digits = removeSeparators(digits);
-    digits = upperCopy(digits);
-    if (digits.empty() || width == 0) return std::nullopt;
-
-    std::string bits;
-    if (base == 2) {
-        if (!containsOnly(lowerCopy(digits), "01xz")) return std::nullopt;
-        bits = digits;
-    } else if (base == 8 || base == 16) {
-        const auto groupSize = base == 8 ? 3 : 4;
-        for (const auto character : digits) {
-            if (character == 'X' || character == 'Z') {
-                bits.append(static_cast<std::size_t>(groupSize), character);
-                continue;
-            }
-            const auto value = character >= '0' && character <= '9'
-                ? static_cast<int>(character - '0')
-                : character >= 'A' && character <= 'F'
-                    ? static_cast<int>(character - 'A' + 10)
-                    : -1;
-            if (value < 0 || value >= base) return std::nullopt;
-            for (int bit = groupSize - 1; bit >= 0; --bit) {
-                bits.push_back(((value >> bit) & 1) != 0 ? '1' : '0');
-            }
-        }
-    } else {
-        if (width > 64) return std::nullopt;
-        std::uint64_t value = 0;
-        if (digits.front() == '-') {
-            std::int64_t signedValue = 0;
-            const auto conversion = std::from_chars(
-                digits.data(),
-                digits.data() + digits.size(),
-                signedValue,
-                10);
-            if (conversion.ec != std::errc{}
-                || conversion.ptr != digits.data() + digits.size()
-                || !isSigned) {
-                return std::nullopt;
-            }
-            value = static_cast<std::uint64_t>(signedValue);
-        } else {
-            if (digits.front() == '+') {
-                digits.erase(digits.begin());
-                if (digits.empty()) return std::nullopt;
-            }
-            const auto conversion = std::from_chars(
-                digits.data(),
-                digits.data() + digits.size(),
-                value,
-                10);
-            if (conversion.ec != std::errc{}
-                || conversion.ptr != digits.data() + digits.size()) {
-                return std::nullopt;
-            }
-        }
-        bits.reserve(width);
-        for (std::uint32_t bit = 0; bit < width; ++bit) {
-            const auto shift = width - bit - 1;
-            bits.push_back(((value >> shift) & 1ULL) != 0 ? '1' : '0');
-        }
-    }
-
-    if (bits.size() < width) {
-        const auto pad = isSigned && !bits.empty() ? bits.front() : '0';
-        bits.insert(bits.begin(), width - bits.size(), pad);
-    } else if (bits.size() > width) {
-        bits.erase(0, bits.size() - width);
-    }
-    return bits;
+    return static_cast<unsigned>(digit <= '9' ? digit - '0' : digit - 'a' + 10);
 }
 
-ValueValidation validateBus(const Lane& lane, const std::string_view rawValue)
+ValueValidation validateBusNumber(
+    const Lane& lane,
+    const std::string_view rawValue,
+    std::string* bits = nullptr)
 {
-    if (lane.kind == LaneKind::Bus) {
-        if (const auto text = busTextLabel(rawValue)) {
-            return text->empty()
-                ? ValueValidation{false, {}, "bus text label is empty"}
-                : ValueValidation{true, std::string(rawValue), {}};
-        }
-    }
-    if (lane.kind == LaneKind::Enum) {
-        const auto enumMatch = lane.enumMap.find(std::string(rawValue));
-        if (enumMatch != lane.enumMap.end()) {
-            return {true, std::string(rawValue), {}};
-        }
-    }
-
-    auto value = removeSeparators(rawValue);
-    if (value.empty()) {
+    const auto lower = normalizedDigits(rawValue);
+    if (lower.empty()) {
         return {false, {}, "bus value is empty"};
     }
 
-    auto lower = lowerCopy(value);
-    int base = 10;
+    auto radix = lane.radix;
     std::size_t prefixLength = 0;
-    std::uint64_t bitsPerDigit = 0;
+    if (lower.starts_with("0b") || lower.starts_with("0o") || lower.starts_with("0x")) {
+        radix = lower[1] == 'b' ? Radix::Binary
+            : lower[1] == 'o' ? Radix::Octal : Radix::Hexadecimal;
+        prefixLength = 2;
+    } else if (lower.front() == '+' || lower.front() == '-') {
+        radix = Radix::Decimal;
+    }
+    unsigned bitsPerDigit = 0;
     std::string_view allowed;
-    if (lower.starts_with("0b")) {
-        base = 2;
-        prefixLength = 2;
-        bitsPerDigit = 1;
-        allowed = "01xz";
-    } else if (lower.starts_with("0o")) {
-        base = 8;
-        prefixLength = 2;
-        bitsPerDigit = 3;
-        allowed = "01234567xz";
-    } else if (lower.starts_with("0x")) {
-        base = 16;
-        prefixLength = 2;
-        bitsPerDigit = 4;
-        allowed = "0123456789abcdefxz";
-    } else if (containsOnly(lower, "01xz") && lower.size() > 1) {
-        base = 2;
-        bitsPerDigit = 1;
-        allowed = "01xz";
+    switch (radix) {
+    case Radix::Binary: bitsPerDigit = 1; allowed = "01xz"; break;
+    case Radix::Octal: bitsPerDigit = 3; allowed = "01234567xz"; break;
+    case Radix::Hexadecimal: bitsPerDigit = 4; allowed = "0123456789abcdefxz"; break;
+    case Radix::Decimal: break;
     }
 
     const auto digits = std::string_view(lower).substr(prefixLength);
@@ -230,14 +129,26 @@ ValueValidation validateBus(const Lane& lane, const std::string_view rawValue)
         if (highBits != 0
             && significant.size() == maximumDigits
             && significant.front() != 'x'
-            && significant.front() != 'z') {
-            const auto character = significant.front();
-            const auto highDigit = character >= '0' && character <= '9'
-                ? static_cast<unsigned>(character - '0')
-                : static_cast<unsigned>(character - 'a' + 10);
-            if (highDigit >= (1U << highBits)) {
-                return {false, {}, "bus value exceeds the lane width"};
+            && significant.front() != 'z'
+            && digitValue(significant.front()) >= (1U << highBits)) {
+            return {false, {}, "bus value exceeds the lane width"};
+        }
+        if (bits) {
+            bits->assign(lane.width, '0');
+            auto pos = bits->size();
+            for (auto it = digits.rbegin(); it != digits.rend() && pos; ++it) {
+                if (*it == 'x' || *it == 'z') {
+                    const auto count = std::min<std::size_t>(pos, bitsPerDigit);
+                    pos -= count;
+                    std::fill_n(bits->begin() + pos, count, *it == 'x' ? 'X' : 'Z');
+                    continue;
+                }
+                const auto number = digitValue(*it);
+                for (unsigned bit = 0; bit < bitsPerDigit && pos; ++bit) {
+                    (*bits)[--pos] = ((number >> bit) & 1) ? '1' : '0';
+                }
             }
+            if (lane.isSigned && pos) std::fill_n(bits->begin(), pos, (*bits)[pos]);
         }
         return {true, lower, {}};
     }
@@ -253,7 +164,7 @@ ValueValidation validateBus(const Lane& lane, const std::string_view rawValue)
     if (decimalDigits.empty()) {
         return {false, {}, "decimal bus value has no digits"};
     }
-    const auto parsed = parseUnsigned(decimalDigits, base);
+    const auto parsed = parseUnsigned(decimalDigits, 10);
     if (!parsed) {
         return {false, {}, "bus value is not a valid integer"};
     }
@@ -281,7 +192,37 @@ ValueValidation validateBus(const Lane& lane, const std::string_view rawValue)
         }
     }
 
-    return {true, value, {}};
+    if (bits) {
+        const auto number = negative ? std::uint64_t{0} - *parsed : *parsed;
+        bits->resize(lane.width);
+        for (std::uint32_t bit = 0; bit < lane.width; ++bit) {
+            (*bits)[lane.width - bit - 1] = ((number >> bit) & 1) ? '1' : '0';
+        }
+    }
+    return {true, lower, {}};
+}
+
+ValueValidation validateBus(
+    const Lane& lane,
+    const std::string_view rawValue,
+    std::string* bits = nullptr)
+{
+    if (lane.kind == LaneKind::Bus) {
+        if (const auto text = busTextLabel(rawValue)) {
+            return text->empty()
+                ? ValueValidation{false, {}, "bus text label is empty"}
+                : ValueValidation{true, std::string(rawValue), {}};
+        }
+    }
+    if (lane.kind == LaneKind::Enum) {
+        const auto symbol = lane.enumMap.find(std::string(rawValue));
+        if (symbol != lane.enumMap.end()) {
+            auto result = validateBusNumber(lane, symbol->second, bits);
+            if (result.valid) result.normalizedValue = symbol->first;
+            return result;
+        }
+    }
+    return validateBusNumber(lane, rawValue, bits);
 }
 
 template<typename Enum>
@@ -614,43 +555,14 @@ std::optional<std::string> laneValueBits(
     const Lane& lane,
     const std::string_view rawValue)
 {
-    if (lane.kind == LaneKind::Bus && busTextLabel(rawValue)) return std::nullopt;
-    const auto width = lane.kind == LaneKind::Bit || lane.kind == LaneKind::Clock
-        ? std::uint32_t{1}
-        : lane.width;
-    if (width == 1 && (rawValue == "0" || rawValue == "1")
-        && lane.enumMap.empty()) {
-        return std::string(rawValue);
+    if (lane.kind == LaneKind::Bit || lane.kind == LaneKind::Clock) {
+        const auto bit = validateBit(rawValue);
+        if (!bit.valid) return std::nullopt;
+        return bit.normalizedValue;
     }
-    std::string value;
-    if (!lane.enumMap.empty()) {
-        const auto enumeration = lane.enumMap.find(std::string(rawValue));
-        if (enumeration != lane.enumMap.end()) value = enumeration->second;
-    }
-    if (value.empty()) value = removeSeparators(rawValue);
-    if (value.empty()) return std::nullopt;
-    auto normalized = upperCopy(value);
-    if (normalized.starts_with("0B")) {
-        return digitsToBits(normalized.substr(2), 2, width, lane.isSigned);
-    }
-    if (normalized.starts_with("0O")) {
-        return digitsToBits(normalized.substr(2), 8, width, lane.isSigned);
-    }
-    if (normalized.starts_with("0X")) {
-        return digitsToBits(normalized.substr(2), 16, width, lane.isSigned);
-    }
-    if (!normalized.empty()
-        && (normalized.front() == '-' || normalized.front() == '+')) {
-        return digitsToBits(normalized, 10, width, lane.isSigned);
-    }
-    int base = 10;
-    switch (lane.radix) {
-    case Radix::Binary: base = 2; break;
-    case Radix::Octal: base = 8; break;
-    case Radix::Decimal: base = 10; break;
-    case Radix::Hexadecimal: base = 16; break;
-    }
-    return digitsToBits(normalized, base, width, lane.isSigned);
+    std::string bits;
+    if (!validateBus(lane, rawValue, &bits).valid || bits.empty()) return std::nullopt;
+    return bits;
 }
 
 std::optional<ClockOverrideMode> clockOverrideModeFromString(
@@ -714,16 +626,15 @@ void normalizeSegments(
     const bool preserve = identities == SegmentIdentityPolicy::PreserveForAudit;
     for (std::size_t index = 0; index < lane.segments.size(); ++index) {
         auto& segment = lane.segments[index];
-        if (preserve) {
-            segment.sourceIndex = index;
-        } else {
-            segment.sourceIndex.reset();
-            if (segment.id.empty()) segment.id = makeStableId("segment");
-        }
+        segment.sourceIndices.clear();
+        if (!preserve && segment.id.empty()) segment.id = makeStableId("segment");
         if (segment.start < 0 || segment.end <= segment.start) {
             throw std::invalid_argument("segment interval is invalid");
         }
         auto validation = validateLaneValue(lane, segment.value);
+        if (preserve || (allowInvalidValues && !validation.valid)) {
+            segment.sourceIndices.push_back(index);
+        }
         if (!validation.valid) {
             if (!allowInvalidValues) {
                 throw std::invalid_argument(validation.error);
@@ -754,6 +665,9 @@ void normalizeSegments(
             auto& previous = segments[retained - 1];
             if (previous.end == segment.start && previous.value == segment.value
                 && previous.extensions == segment.extensions) {
+                if (!segment.sourceIndices.empty()) {
+                    previous.sourceIndices.push_back(segment.sourceIndices.front());
+                }
                 previous.end = segment.end;
                 continue;
             }
@@ -796,7 +710,9 @@ void setSegmentRange(
         }
         if (segment.end > end) {
             auto right = segment;
-            right.id = makeStableId("segment");
+            // As with clear, a frame reference follows the sole surviving fragment.
+            if (lane.kind != LaneKind::Transaction || segment.start < start || segment.id == stableId)
+                right.id = makeStableId("segment");
             right.start = end;
             result.push_back(std::move(right));
         }
@@ -848,9 +764,36 @@ void clearSegmentRange(Lane& lane, const Tick start, const Tick end)
     normalizeSegments(lane);
 }
 
+bool shouldLinkWaveformEvent(
+    const Lane& lane, const std::size_t segmentIndex, const Event* matched,
+    const std::vector<Segment>* previousSegments)
+{
+    if (lane.kind != LaneKind::Bit) return true;
+    const auto& segment = lane.segments.at(segmentIndex);
+    const auto* previous = segmentIndex ? &lane.segments[segmentIndex - 1] : nullptr;
+    const auto previousValue = previous && previous->end == segment.start
+        ? std::string_view(previous->value) : std::string_view("0");
+    if (segment.start <= 0 || segment.value != previousValue) return true;
+
+    // Preserve a flat annotation, but never turn a vanished edge into one.
+    if (!matched) return false;
+    if (matched->action != EventAction::Toggle) return true;
+    if (matched->linkedSegmentId != segment.id || matched->tick != segment.start
+        || matched->value != segment.value) return false;
+    if (!previousSegments) return true;
+    const auto& old = *previousSegments;
+    const auto it = std::lower_bound(old.begin(), old.end(), segment.start,
+        [](const Segment& item, Tick start) { return item.start < start; });
+    if (it == old.end() || it->start != segment.start || it->id != segment.id
+        || it->value != segment.value) return false;
+    return it != old.begin() && std::prev(it)->end == it->start
+        ? std::prev(it)->value == it->value : it->value == "0";
+}
+
 void synchronizeLaneEventsFromSegments(
     Scenario& scenario,
-    const std::string_view laneId)
+    const std::string_view laneId,
+    const std::vector<Segment>* previousSegments)
 {
     auto* lane = findLane(scenario, laneId);
     if (!lane || lane->kind == LaneKind::Clock || lane->kind == LaneKind::Group) {
@@ -876,11 +819,8 @@ void synchronizeLaneEventsFromSegments(
         }
         return linkedEvents.size();
     };
-    const Segment* previousSegment = nullptr;
-    for (const auto& segment : lane->segments) {
-        const auto previousValue = previousSegment && previousSegment->end == segment.start
-            ? std::string_view(previousSegment->value) : std::string_view("0");
-        previousSegment = &segment;
+    for (std::size_t i = 0; i < lane->segments.size(); ++i) {
+        const auto& segment = lane->segments[i];
         auto index = reusable([&segment](const Event& event) {
             return event.linkedSegmentId == segment.id;
         });
@@ -895,12 +835,8 @@ void synchronizeLaneEventsFromSegments(
             });
         }
 
-        // Bit gaps are implicit 0. Keep the initial value and explicit annotations.
-        if (lane->kind == LaneKind::Bit && segment.start > 0
-            && segment.value == previousValue
-            && (index == linkedEvents.size() || linkedEvents[index].action == EventAction::Toggle)) {
-            continue;
-        }
+        const auto* matched = index == linkedEvents.size() ? nullptr : &linkedEvents[index];
+        if (!shouldLinkWaveformEvent(*lane, i, matched, previousSegments)) continue;
 
         Event event;
         if (index != linkedEvents.size()) {

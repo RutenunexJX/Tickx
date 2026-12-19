@@ -65,7 +65,13 @@ void moveLaneToIndex(
         std::move(moved));
 }
 
-void applyNewEventToWaveform(Scenario& scenario, Event event)
+void syncEditedLane(Scenario& scenario, std::string_view laneId, const Scenario& before)
+{
+    const auto* oldLane = findLane(before, laneId);
+    synchronizeLaneEventsFromSegments(scenario, laneId, oldLane ? &oldLane->segments : nullptr);
+}
+
+void applyNewEventToWaveform(Scenario& scenario, Event event, const Scenario& before)
 {
     if (event.id.empty()) event.id = makeStableId("event");
     if (event.tick < 0 || event.tick >= scenario.duration) {
@@ -112,7 +118,7 @@ void applyNewEventToWaveform(Scenario& scenario, Event event)
     event.waveformLinked = true;
     const auto addedEventId = event.id;
     scenario.events.push_back(std::move(event));
-    synchronizeLaneEventsFromSegments(scenario, lane->id);
+    syncEditedLane(scenario, lane->id, before);
     if (!findEvent(scenario, addedEventId)) {
         throw std::invalid_argument("event value does not create a distinct waveform transition");
     }
@@ -121,7 +127,8 @@ void applyNewEventToWaveform(Scenario& scenario, Event event)
 void applyChangedEventToWaveform(
     Scenario& scenario,
     const std::string_view eventId,
-    Event replacement)
+    Event replacement,
+    const Scenario& before)
 {
     auto* existing = findEvent(scenario, eventId);
     if (!existing) throw std::invalid_argument("event does not exist");
@@ -164,10 +171,10 @@ void applyChangedEventToWaveform(
     replacement.waveformLinked = true;
     *existing = std::move(replacement);
     normalizeSegments(*lane);
-    synchronizeLaneEventsFromSegments(scenario, lane->id);
+    syncEditedLane(scenario, lane->id, before);
 }
 
-void applyRemovedEventToWaveform(Scenario& scenario, const std::string_view eventId)
+void applyRemovedEventToWaveform(Scenario& scenario, const std::string_view eventId, const Scenario& before)
 {
     const auto iterator = std::find_if(
         scenario.events.begin(),
@@ -197,7 +204,18 @@ void applyRemovedEventToWaveform(Scenario& scenario, const std::string_view even
         const auto end = segment->end;
         clearSegmentRange(*lane, start, end);
     }
-    synchronizeLaneEventsFromSegments(scenario, laneId);
+    syncEditedLane(scenario, laneId, before);
+}
+
+void clearLaneInterval(Scenario& scenario, Lane& lane, Tick start, Tick end, const Scenario& before)
+{
+    const auto first = std::lower_bound(lane.segments.begin(), lane.segments.end(), start,
+        [](const Segment& segment, Tick tick) { return segment.end <= tick; });
+    if (first == lane.segments.end() || first->start >= end) return;
+    clearSegmentRange(lane, start, end);
+    if (lane.kind == LaneKind::Bit || lane.kind == LaneKind::Bus || lane.kind == LaneKind::Enum) {
+        syncEditedLane(scenario, lane.id, before);
+    }
 }
 
 bool rangeAlreadyEquals(
@@ -241,14 +259,28 @@ void snapshotRedo(
 
 } // namespace
 
-bool CommandStack::execute(std::unique_ptr<EditCommand> command)
+bool CommandStack::execute(std::unique_ptr<EditCommand> command, Execution mode)
 {
     if (!command) {
         throw std::invalid_argument("command is null");
     }
+    std::unique_ptr<SuspendedRedo> saved;
+    if (mode == Execution::Provisional && suspendedRedo_)
+        throw std::logic_error("another edit is already pending");
+    if (mode == Execution::Provisional && canRedo()) {
+        saved = std::make_unique<SuspendedRedo>();
+        saved->provisionalState = nextStateId_;
+        saved->commands.reserve(commands_.size() - cursor_);
+        saved->states.assign(stateIds_.begin() + cursor_ + 1, stateIds_.end());
+    }
     command->redo();
     if (!command->hasEffect()) return false;
     if (cursor_ < commands_.size()) {
+        if (saved) {
+            for (auto i = cursor_; i < commands_.size(); ++i)
+                saved->commands.push_back(std::move(commands_[i]));
+            suspendedRedo_ = std::move(saved);
+        }
         commands_.erase(commands_.begin() + static_cast<std::ptrdiff_t>(cursor_), commands_.end());
         stateIds_.erase(
             stateIds_.begin() + static_cast<std::ptrdiff_t>(cursor_ + 1),
@@ -282,6 +314,8 @@ void CommandStack::replaceLast(std::unique_ptr<EditCommand> command)
         cursor_ = commands_.size();
         throw;
     }
+    if (suspendedRedo_ && suspendedRedo_->provisionalState == previousStateId)
+        suspendedRedo_.reset();
     commands_.push_back(std::move(command));
     stateIds_.push_back(nextStateId_++);
     cursor_ = commands_.size();
@@ -290,10 +324,18 @@ void CommandStack::replaceLast(std::unique_ptr<EditCommand> command)
 bool CommandStack::discardLast()
 {
     if (commands_.empty() || cursor_ != commands_.size()) return false;
+    const auto discarded = stateId();
     commands_.back()->undo();
     commands_.pop_back();
     stateIds_.pop_back();
     cursor_ = commands_.size();
+    if (suspendedRedo_ && suspendedRedo_->provisionalState == discarded) {
+        // The cursor stays before the restored branch, including the original save points.
+        for (auto& command : suspendedRedo_->commands)
+            commands_.push_back(std::move(command));
+        stateIds_.insert(stateIds_.end(), suspendedRedo_->states.begin(), suspendedRedo_->states.end());
+        suspendedRedo_.reset();
+    }
     return true;
 }
 
@@ -333,6 +375,7 @@ bool CommandStack::redo()
 
 void CommandStack::clear() noexcept
 {
+    suspendedRedo_.reset();
     commands_.clear();
     cursor_ = 0;
     stateIds_.resize(1);
@@ -978,7 +1021,7 @@ void SetLaneRangeCommand::redo()
         if (lane->kind == LaneKind::Bit
             || lane->kind == LaneKind::Bus
             || lane->kind == LaneKind::Enum) {
-            synchronizeLaneEventsFromSegments(*scenario_, laneId_);
+            synchronizeLaneEventsFromSegments(*scenario_, laneId_, &before_);
         }
         after_ = lane->segments;
         eventsAfter_ = scenario_->events;
@@ -1089,7 +1132,7 @@ SetLaneSequenceCommand::SetLaneSequenceCommand(
         && (targetLane->kind == LaneKind::Bit
         || targetLane->kind == LaneKind::Bus
         || targetLane->kind == LaneKind::Enum)) {
-        synchronizeLaneEventsFromSegments(after_, laneId_);
+        synchronizeLaneEventsFromSegments(after_, laneId_, &sourceLane->segments);
     }
 }
 
@@ -1216,9 +1259,7 @@ SetLaneSequencesCommand::SetLaneSequencesCommand(
             && (targetLane->kind == LaneKind::Bit
             || targetLane->kind == LaneKind::Bus
             || targetLane->kind == LaneKind::Enum)) {
-            synchronizeLaneEventsFromSegments(
-                after_,
-                assignment.laneId);
+            synchronizeLaneEventsFromSegments(after_, assignment.laneId, &sourceLane->segments);
         }
         laneIds.push_back(assignment.laneId);
     }
@@ -1311,7 +1352,7 @@ void SetLaneRangesCommand::redo()
         if (lane->kind == LaneKind::Bit
             || lane->kind == LaneKind::Bus
             || lane->kind == LaneKind::Enum) {
-            synchronizeLaneEventsFromSegments(candidate, lane->id);
+            syncEditedLane(candidate, lane->id, *scenario_);
         }
     }
     after_ = std::move(candidate);
@@ -1379,12 +1420,7 @@ void ClearLaneRangesCommand::redo()
     for (const auto& laneId : laneIds_) {
         auto* lane = findLane(candidate, laneId);
         if (!lane) throw std::runtime_error("range clear target lane was removed");
-        clearSegmentRange(*lane, start_, end_);
-        if (lane->kind == LaneKind::Bit
-            || lane->kind == LaneKind::Bus
-            || lane->kind == LaneKind::Enum) {
-            synchronizeLaneEventsFromSegments(candidate, lane->id);
-        }
+        clearLaneInterval(candidate, *lane, start_, end_, *scenario_);
     }
     after_ = std::move(candidate);
     *scenario_ = *after_;
@@ -1434,12 +1470,7 @@ void ClearLaneRangeCommand::redo()
     auto candidate = *scenario_;
     auto* lane = findLane(candidate, laneId_);
     if (!lane) throw std::runtime_error("lane was removed before command execution");
-    clearSegmentRange(*lane, start_, end_);
-    if (lane->kind == LaneKind::Bit
-        || lane->kind == LaneKind::Bus
-        || lane->kind == LaneKind::Enum) {
-        synchronizeLaneEventsFromSegments(candidate, laneId_);
-    }
+    clearLaneInterval(candidate, *lane, start_, end_, *scenario_);
     after_ = std::move(candidate);
     *scenario_ = *after_;
 }
@@ -1526,7 +1557,7 @@ void EditSegmentCommand::redo()
         if (lane->kind == LaneKind::Bit
             || lane->kind == LaneKind::Bus
             || lane->kind == LaneKind::Enum) {
-            synchronizeLaneEventsFromSegments(*scenario_, laneId_);
+            syncEditedLane(*scenario_, laneId_, *before_);
         }
     });
 }
@@ -1582,7 +1613,7 @@ void CopySegmentCommand::redo()
         if (lane->kind == LaneKind::Bit
             || lane->kind == LaneKind::Bus
             || lane->kind == LaneKind::Enum) {
-            synchronizeLaneEventsFromSegments(*scenario_, laneId_);
+            syncEditedLane(*scenario_, laneId_, *before_);
         }
     });
 }
@@ -1663,7 +1694,7 @@ void ToggleBitRangeCommand::redo()
             const auto [start, end] = beatRanges_.at(index);
             setSegmentRange(*lane, start, end, replacements.at(index));
         }
-        synchronizeLaneEventsFromSegments(*scenario_, laneId_);
+        syncEditedLane(*scenario_, laneId_, *before_);
     });
 }
 
@@ -2780,7 +2811,20 @@ ChangeLaneCommand::ChangeLaneCommand(
         } else if (replacement.width == 0) {
             throw std::invalid_argument("bus and enum lane width must be positive");
         }
-        if (replacement.kind != LaneKind::Enum) replacement.enumMap.clear();
+        if (replacement.kind != LaneKind::Enum) {
+            replacement.enumMap.clear();
+        } else if (before_.kind != LaneKind::Enum || before_.width != replacement.width
+                   || before_.isSigned != replacement.isSigned || before_.radix != replacement.radix
+                   || before_.enumMap != replacement.enumMap) {
+            // Validate every declaration, even if no current segment uses the symbol.
+            for (const auto& entry : replacement.enumMap) {
+                const auto validation = validateLaneValue(replacement, entry.first);
+                if (!validation.valid) {
+                    throw std::invalid_argument(
+                        "invalid encoding for enum symbol '" + entry.first + "': " + validation.error);
+                }
+            }
+        }
 
         if (!replacement.clockDomainId.empty()
             && !findClock(project, replacement.clockDomainId)) {
@@ -3248,7 +3292,7 @@ ChangeClockCommand::ChangeClockCommand(
                         "clock change would invert a waveform interval");
                 }
             }
-            synchronizeLaneEventsFromSegments(afterScenario, laneId);
+            syncEditedLane(afterScenario, laneId, beforeScenario);
         }
         std::stable_sort(
             afterScenario.events.begin(),
@@ -3515,7 +3559,7 @@ void TransferRangeCommand::redo()
         if (lane->kind == LaneKind::Bit
             || lane->kind == LaneKind::Bus
             || lane->kind == LaneKind::Enum) {
-            synchronizeLaneEventsFromSegments(candidate, lane->id);
+            syncEditedLane(candidate, lane->id, *scenario_);
         }
     }
     after_ = std::move(candidate);
@@ -3599,7 +3643,7 @@ void PasteRangeCommand::redo()
         if (lane->kind == LaneKind::Bit
             || lane->kind == LaneKind::Bus
             || lane->kind == LaneKind::Enum) {
-            synchronizeLaneEventsFromSegments(*scenario_, lane->id);
+            syncEditedLane(*scenario_, lane->id, *before_);
         }
     }
     after_ = *scenario_;
@@ -3631,7 +3675,7 @@ void AddEventCommand::redo()
 {
     snapshotRedo(*scenario_, before_, after_, [this] {
         auto candidate = *scenario_;
-        applyNewEventToWaveform(candidate, event_);
+        applyNewEventToWaveform(candidate, event_, *before_);
         *scenario_ = candidate;
     });
 }
@@ -3660,7 +3704,7 @@ ChangeEventCommand::ChangeEventCommand(
 void ChangeEventCommand::redo()
 {
     snapshotRedo(*scenario_, before_, after_, [this] {
-        applyChangedEventToWaveform(*scenario_, eventId_, replacement_);
+        applyChangedEventToWaveform(*scenario_, eventId_, replacement_, *before_);
     });
 }
 
@@ -4024,7 +4068,7 @@ RemoveEventCommand::RemoveEventCommand(Scenario& scenario, std::string eventId)
 void RemoveEventCommand::redo()
 {
     snapshotRedo(*scenario_, before_, after_, [this] {
-        applyRemovedEventToWaveform(*scenario_, eventId_);
+        applyRemovedEventToWaveform(*scenario_, eventId_, *before_);
     });
 }
 

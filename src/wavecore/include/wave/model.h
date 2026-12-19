@@ -70,8 +70,13 @@ struct Segment {
     std::string value;
     JsonExtensions extensions;
 
-    // Input diagnostics only. Sorting must not change the reported JSON path.
-    std::optional<std::size_t> sourceIndex{};
+    // Input diagnostics only, in time order if invalid values were merged.
+    std::vector<std::size_t> sourceIndices{};
+
+    [[nodiscard]] std::size_t inputIndex(std::size_t fallback) const noexcept
+    {
+        return sourceIndices.empty() ? fallback : sourceIndices.front();
+    }
 
     [[nodiscard]] bool operator==(const Segment& other) const
     {
@@ -283,7 +288,13 @@ void setSegmentRange(
     std::string stableId = {},
     JsonExtensions extensions = {});
 void clearSegmentRange(Lane& lane, Tick start, Tick end);
-void synchronizeLaneEventsFromSegments(Scenario& scenario, std::string_view laneId);
+[[nodiscard]] bool shouldLinkWaveformEvent(
+    const Lane& lane, std::size_t segmentIndex, const Event* matched,
+    const std::vector<Segment>* previousSegments);
+void synchronizeLaneEventsFromSegments(
+    Scenario& scenario,
+    std::string_view laneId,
+    const std::vector<Segment>* previousSegments = nullptr);
 
 [[nodiscard]] std::string_view toString(LaneKind kind) noexcept;
 [[nodiscard]] std::optional<LaneKind> laneKindFromString(std::string_view text) noexcept;

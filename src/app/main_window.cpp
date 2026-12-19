@@ -3068,7 +3068,8 @@ void MainWindow::addQuickLane(const LaneKind kind)
     const auto draft = makeQuickLane(project_, *scenario, kind);
     const auto& lane = draft.lane;
     try {
-        commandStack_.execute(quickLaneCommand(project_, *scenario, draft));
+        commandStack_.execute(quickLaneCommand(project_, *scenario, draft),
+                              CommandStack::Execution::Provisional);
     } catch (const std::exception& exception) {
         ui::MessageBox::warning(
             this,
@@ -6765,9 +6766,10 @@ void MainWindow::createToolBars()
     editBar->addWidget(canvas_->takeDurationControl(editBar));
     connect(fitAction, &QAction::triggered, this, [this] {
         if (canvas_->hasExplicitRangeSelection()) {
-            canvas_->fitSelection();
             statusBar()->showMessage(
-                tr("Fitted selected range · Esc clears selection · Fit scenario returns to overview"),
+                canvas_->fitSelection()
+                    ? tr("Fitted selected range · Esc clears selection · Fit scenario returns to overview")
+                    : tr("Could not fit both ends of the selected range"),
                 5'000);
         } else {
             canvas_->fitScenario();

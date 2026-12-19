@@ -190,3 +190,24 @@ string(JSON source_sha GET "${source_json}" sourceSha256)
 if(NOT source_sha STREQUAL "${new_sha}")
     message(FATAL_ERROR "rejected Enum update changed the source project")
 endif()
+
+# Retained codes must obey the final signal width even when no segment uses them.
+set(shrink_ops "${OUTPUT}-shrink.ops.json")
+file(WRITE "${shrink_ops}" [=[
+{"schema":"wave-workbench.operations/v1","operations":[
+    {"op":"update-signal","laneId":"state","width":8,
+     "enumMap":{"IDLE":"0","BUSY":"1","DONE":"2","UNUSED":"0x10"}},
+    {"op":"update-signal","laneId":"state","width":4}
+]}
+]=])
+execute_process(
+    COMMAND "${WAVE_CLI}" apply "${created_output}" "${shrink_ops}" "--output=${invalid_output}"
+    RESULT_VARIABLE shrink_code ERROR_VARIABLE shrink_json
+)
+if(NOT shrink_code EQUAL 4 OR EXISTS "${invalid_output}")
+    message(FATAL_ERROR "Enum shrink discarded or truncated an unused mapping")
+endif()
+string(JSON shrink_failure GET "${shrink_json}" error operation)
+if(NOT shrink_failure EQUAL 1)
+    message(FATAL_ERROR "Enum overflow should be rejected on shrink: ${shrink_json}")
+endif()

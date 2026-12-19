@@ -2,7 +2,7 @@
 
 源码仓库：[RutenunexJX/Tickx](https://github.com/RutenunexJX/Tickx)。
 
-当前版本为 `v0.16.4`。
+当前版本为 `v0.16.5`。
 
 Tickx 用于绘制波形和导出图片。旧工程使用文件内的绘图数据，仍可编辑和保存。
 

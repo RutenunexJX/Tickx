@@ -191,14 +191,21 @@ public:
                     auto markerFont = annotationFont;
                     markerFont.setPointSize(7);
                     painter.setFont(markerFont);
+                    const auto metrics = painter.fontMetrics();
+                    const auto available = plotRect.width() - 6;
+                    const auto label = metrics.elidedText(
+                        QString::fromStdString(marker.name), Qt::ElideRight, available);
+                    const auto width = std::min(available, metrics.horizontalAdvance(label) + 2);
+                    const auto labelLeft = left + 3 + width <= plotRect.right() + 1
+                        ? left + 3 : std::max(plotRect.left() + 3, left - 3 - width);
                     painter.drawText(
                         QRect(
-                            left + 3,
+                            labelLeft,
                             kOuterMargin + kRulerHeight / 2,
-                            180,
+                            width,
                             kRulerHeight / 2 - 2),
                         Qt::AlignLeft | Qt::AlignVCenter,
-                        QString::fromStdString(marker.name));
+                        label);
                     painter.setFont(annotationFont);
                 }
             }
@@ -235,6 +242,15 @@ public:
             }
             if (tick > std::numeric_limits<Tick>::max() - minor) break;
             tick += minor;
+        }
+        if (majorGridX.empty()) {
+            const auto rangeLabel = QString::fromStdString(formatTick(range_.start, project_.timeBase))
+                + QStringLiteral(" – ")
+                + QString::fromStdString(formatTick(range_.end, project_.timeBase));
+            const QRect bounds(plotRect.left(), kOuterMargin, plotRect.width(), kRulerHeight / 2 + 2);
+            painter.setPen(theme.mutedText);
+            painter.drawText(bounds, Qt::AlignCenter,
+                painter.fontMetrics().elidedText(rangeLabel, Qt::ElideMiddle, bounds.width()));
         }
 
         painter.setFont(baseFont);

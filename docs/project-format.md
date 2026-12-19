@@ -145,7 +145,10 @@ Segment 使用半开区间 `[startTick, endTick)`：
 
 同一 lane 的 segment 不得重叠。相邻且值相同的 segment 在规范化时自动合并。bit 值为
 `0`、`1`、`X`、`Z`；bus 值保留 radix 前缀及 X/Z pattern；enum 可使用
-`enumMap` 中的符号。
+`enumMap` 中的符号。总线数值、枚举编码和条件中的数值共用同一规则。
+无前缀数值按信号的 `radix` 解析，省略 `radix` 时采用十六进制。
+`0b`、`0o`、`0x` 分别指定二、八、十六进制，带正负号的整数按十进制解析。
+数值必须适合信号位宽，超宽值会报错。
 
 Clock lane 不复制逐周期 segment，而是通过 `clockDomainId` 引用参数化时钟。其
 `segments` 仅表示覆盖参数化时钟的局部半开区间：

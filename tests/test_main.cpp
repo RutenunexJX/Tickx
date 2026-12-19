@@ -1736,6 +1736,26 @@ void testLaneValuesAndSegments()
     expect(!wave::validateLaneValue(bus, "0o400").valid, "overflowing octal bus value was accepted");
     expect(wave::validateLaneValue(bus, "0b10xz").valid, "X/Z bus pattern was rejected");
     expect(!wave::validateLaneValue(bus, "-1").valid, "negative unsigned value was accepted");
+    const auto checkNumber = [&](wave::Radix radix, unsigned width, std::string_view value,
+                                 std::optional<std::string> expected) {
+        bus.radix = radix;
+        bus.width = width;
+        expect(wave::validateLaneValue(bus, value).valid == expected.has_value(),
+               "numeric validation disagrees with the lane radix or width");
+        expectEqual(wave::laneValueBits(bus, value), expected, "numeric conversion truncated a value");
+    };
+    checkNumber(wave::Radix::Binary, 4, "10", "0010");
+    checkNumber(wave::Radix::Binary, 4, "2", std::nullopt);
+    checkNumber(wave::Radix::Octal, 3, "10", std::nullopt);
+    checkNumber(wave::Radix::Octal, 4, "10", "1000");
+    checkNumber(wave::Radix::Decimal, 4, "100", std::nullopt);
+    checkNumber(wave::Radix::Decimal, 4, "10", "1010");
+    checkNumber(wave::Radix::Hexadecimal, 4, "10", std::nullopt);
+    checkNumber(wave::Radix::Hexadecimal, 8, "10", "00010000");
+    checkNumber(wave::Radix::Hexadecimal, 4, "0b10", "0010");
+    checkNumber(wave::Radix::Hexadecimal, 4, "+10", "1010");
+    checkNumber(wave::Radix::Hexadecimal, 5, "X_z", "XZZZZ");
+    checkNumber(wave::Radix::Hexadecimal, 5, "20", std::nullopt);
     bus.width = 10;
     expect(wave::validateLaneValue(bus, "0x3ff").valid, "10-bit hexadecimal maximum was rejected");
     expect(!wave::validateLaneValue(bus, "0x400").valid, "10-bit hexadecimal overflow was accepted");
@@ -1862,6 +1882,40 @@ void testUndoRedo()
             std::vector<std::string>{"lane-clk"})),
         "empty multi-lane clear reported an effect");
     expectEqual(noEffectStack.size(), std::size_t{0}, "empty batch clear polluted history");
+
+    wave::Scenario annotated;
+    annotated.duration = 100;
+    auto& bit = annotated.lanes.emplace_back();
+    bit.id = "a";
+    bit.segments = {{"a0", 0, 10, "0", {}}, {"a1", 10, 40, "0", {{"label", "1"}}},
+                    {"a2", 40, 60, "1", {}}};
+    wave::synchronizeLaneEventsFromSegments(annotated, "a");
+    auto& annotation = annotated.events.emplace_back();
+    annotation.id = "from";
+    annotation.laneId = "a";
+    annotation.tick = 10;
+    annotation.value = "0";
+    annotation.linkedSegmentId = "a1";
+    annotation.waveformLinked = true;
+    annotation.description = "Keep me";
+    annotation.extensions["vendor"] = R"({"n":3})";
+    auto& relation = annotated.relations.emplace_back();
+    relation.id = "delay";
+    relation.sourceEventId = annotation.id;
+    relation.targetEventId = annotated.events.at(1).id;
+    const auto original = annotated;
+    wave::CommandStack edits;
+    expect(!edits.execute(std::make_unique<wave::ClearLaneRangeCommand>(annotated, "a", 70, 80))
+               && annotated == original, "empty clear modified a linked annotation");
+    expect(edits.execute(std::make_unique<wave::SetLaneRangeCommand>(annotated, "a", 70, 80, "1")),
+           "distant edit was ignored");
+    const auto* kept = wave::findEvent(annotated, "from");
+    expect(kept && *kept == original.events.back() && annotated.relations == original.relations,
+           "unrelated edit removed a same-value annotation or its relation");
+    expect(edits.undo() && annotated == original, "annotation undo was not exact");
+    edits.execute(std::make_unique<wave::ClearLaneRangeCommand>(annotated, "a", 10, 40));
+    expect(!wave::findEvent(annotated, "from") && annotated.relations.empty(),
+           "erasing the real endpoint retained its annotation");
 
     wave::CommandStack clearRedoStack;
     auto clearRedoScenario = wave::makeDemonstrationProject().scenarios.front();
@@ -2899,6 +2953,56 @@ void testMultiLaneRangeAssignmentCommand()
         invalidStack.size(),
         std::size_t{0},
         "failed batch assignment polluted command history");
+}
+
+void testProvisionalLaneHistory()
+{
+    for (const auto& [count, undone] : {std::pair{1, 1}, {3, 1}, {3, 3}, {5, 1}, {5, 5}}) {
+        wave::Scenario scenario;
+        wave::CommandStack stack;
+        const auto add = [&](std::string id) {
+            wave::Lane lane;
+            lane.id = lane.name = std::move(id);
+            return std::make_unique<wave::AddLaneCommand>(scenario, lane);
+        };
+        std::vector<std::uint64_t> states{stack.stateId()};
+        for (int i = 0; i < count; ++i) {
+            stack.execute(add("bit-" + std::to_string(i)));
+            states.push_back(stack.stateId());
+        }
+        const auto final = scenario;
+        for (int i = 0; i < undone; ++i) expect(stack.undo(), "setup undo failed");
+        const auto original = scenario;
+        const auto description = stack.redoDescription();
+        const auto baseline = stack.stateId();
+        stack.execute(add("draft"), wave::CommandStack::Execution::Provisional);
+        expect(!stack.canRedo(), "redo available during quick setup");
+        const auto pending = stack.size();
+        stack.execute(add("interleaved"));
+        expect(stack.undoLastAfter(pending), "interleaved change not undone");
+        if (count > undone) {
+            bool rejected = false;
+            try {
+                stack.replaceLast(add("bit-0"));
+            } catch (const std::runtime_error&) {
+                rejected = true;
+            }
+            expect(rejected && wave::findLane(scenario, "draft"), "invalid replacement lost draft");
+        }
+        expect(stack.discardLast(), "draft cancellation failed");
+        expect(scenario == original && stack.stateId() == baseline, "cancel changed model or save point");
+        expectEqual(stack.redoDescription(), description, "cancel changed redo command");
+        for (int i = count - undone + 1; i <= count; ++i) {
+            expect(stack.redoTargetStateId() == states.at(i), "cancel changed redo state ID");
+            expect(stack.redo(), "cancel lost redo");
+        }
+        expect(scenario == final && !stack.canRedo(), "redo after cancel diverged");
+        expect(stack.undo(), "undo before commit failed");
+        stack.execute(add("draft"), wave::CommandStack::Execution::Provisional);
+        stack.replaceLast(add("committed"));
+        expect(!stack.canRedo() && stack.undo() && stack.redo(), "commit not one edit");
+        expect(!stack.canRedo() && wave::findLane(scenario, "committed"), "commit retained old redo");
+    }
 }
 
 void testCommandStackReplacementAndDuration()
@@ -4738,6 +4842,24 @@ void testRelationConditions()
         }),
         "invalid relation condition literal was not localized");
 
+    auto& subject = invalidProject.scenarios.front();
+    auto& data = *wave::findLane(subject, "lane-data");
+    data.width = 4;
+    data.segments = {{"d", 0, subject.duration, "0x0", {}}};
+    wave::synchronizeLaneEventsFromSegments(subject, data.id);
+    auto& delay = subject.relations.front();
+    delay.minimumDelay = 35000;
+    delay.maximumDelay = 40000;
+    using Code = wave::ValidationCode;
+    for (const auto& [literal, expected] : std::map<std::string, Code>{
+             {"10", Code::InvalidRelationCondition}, {"0x10", Code::InvalidRelationCondition},
+             {"0b10", Code::RelationViolated}, {"+10", Code::RelationViolated}}) {
+        delay.condition = std::string("lane-data != ") + literal;
+        issues = wave::validateScenario(invalidProject, subject);
+        expect(std::any_of(issues.begin(), issues.end(), [expected](const auto& issue) {
+            return issue.code == expected;
+        }), "bus condition silently skipped an invalid delay");
+    }
 }
 
 void testCrossApplicationContracts()
@@ -11226,6 +11348,62 @@ void testAutomationStructuredWaveformValidationContracts()
                 == QStringLiteral("BROKEN"),
         "invalid Enum Segment did not expose its exact value path");
 
+    for (const auto kind : {wave::LaneKind::Bus, wave::LaneKind::Enum}) {
+        wave::Project input;
+        input.id = "p";
+        input.name = "Test";
+        auto& scenario = input.scenarios.emplace_back();
+        scenario.id = "s";
+        scenario.name = "Scenario";
+        scenario.duration = 100;
+        auto& lane = scenario.lanes.emplace_back();
+        lane.id = "L";
+        lane.name = "data";
+        lane.kind = kind;
+        lane.width = 8;
+        if (kind == wave::LaneKind::Enum) lane.enumMap = {{"OK", "0x11"}};
+        const auto bad = kind == wave::LaneKind::Bus ? "0x100" : "UNKNOWN";
+        lane.segments = {
+            {"middle", 60, 80, bad, {}},
+            {"good1", 0, 25, "0x11", {}},
+            {"last", 80, 100, bad, {}},
+            {"good2", 25, 50, "0x11", {}},
+            {"first", 50, 60, bad, {}},
+        };
+        const auto loaded = wave::deserializeProject(wave::serializeProject(input));
+        expect(loaded.ok(), "Invalid values must remain diagnosable on load");
+        const auto& segments = loaded.project->scenarios.front().lanes.front().segments;
+        const auto report = wave::validateProjectForAutomation(*loaded.project);
+        const auto issue = issueByCode(report, "invalid-bus-value");
+        const auto range = issue.value("repairRange").toObject();
+        expect(segments.size() == 2 && segments[1].id == "first"
+                   && issue.value("objectIndex").toInt(-1) == 4
+                   && issue.value("path") == "scenarios[0].lanes[0].segments[4].value"
+                   && issue.value("paths").toArray() == QJsonArray{
+                       "scenarios[0].lanes[0].segments[4].value",
+                       "scenarios[0].lanes[0].segments[0].value",
+                       "scenarios[0].lanes[0].segments[2].value"}
+                   && issue.value("waveformContext").toObject().value("segmentId") == "first"
+                   && range.value("startTick") == "50" && range.value("endTick") == "100"
+                   && report.json.value("repairTargetCount") == "1",
+               "Merged invalid values must identify all inputs and one normalized repair range");
+
+        const auto reloaded = wave::deserializeProject(wave::serializeProject(*loaded.project));
+        expect(reloaded.ok() && *reloaded.project == *loaded.project
+                   && issueByCode(wave::validateProjectForAutomation(*reloaded.project),
+                                  "invalid-bus-value").value("objectIndex").toInt(-1) == 1,
+               "Input locations must not persist across serialization");
+        lane.segments = {{"", 50, 100, bad, {}}, {"good", 0, 50, "0x11", {}}};
+        const auto missing = wave::deserializeProject(wave::serializeProject(input));
+        expect(missing.ok(), "Missing ID should remain diagnosable");
+        const auto both = wave::validateProjectForAutomation(*missing.project);
+        expect(issueByCode(both, "missing-stable-id").value("path")
+                   == "scenarios[0].lanes[0].segments[0].id"
+                   && issueByCode(both, "invalid-bus-value").value("path")
+                       == "scenarios[0].lanes[0].segments[0].value",
+               "ID and value diagnostics for the same segment must share its input index");
+    }
+
     auto undefined =
         wave::makeDemonstrationProject();
     auto* request =
@@ -15721,6 +15899,7 @@ int main(int argc, char* argv[])
         {"preserving lane sequence command", testPreservingLaneSequenceCommand},
         {"multi-lane range assignment command", testMultiLaneRangeAssignmentCommand},
         {"command replacement, cancel, and duration", testCommandStackReplacementAndDuration},
+        {"quick lane cancellation preserves redo and state IDs", testProvisionalLaneHistory},
         {"scenario duration truncation", testScenarioDurationTruncation},
         {"direct segment editing commands", testDirectSegmentEditingCommands},
         {"multi-lane copy/paste command", testMultiLanePasteCommand},

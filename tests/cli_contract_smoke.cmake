@@ -245,3 +245,26 @@ string(JSON conflict_source_sha GET "${conflict_source_json}" sourceSha256)
 if(NOT conflict_source_sha STREQUAL "${source_sha}")
     message(FATAL_ERROR "backup-conflict modified the in-place source")
 endif()
+
+set(trim_ops "${OUTPUT}.trim.ops.json")
+set(trim_result "${OUTPUT}.trim.wave.json")
+file(WRITE "${trim_ops}" [=[
+{"schema":"wave-workbench.operations/v1","operations":[
+    {"op":"set-range","laneId":"lane-transaction","startTick":"80000","endTick":"90000","value":"new"},
+    {"op":"set-sequence","laneId":"lane-transaction","startTick":"90000","stepTick":"10000","values":["next"]}
+]}
+]=])
+execute_process(
+    COMMAND "${WAVE_CLI}" apply "${PROJECT}" "${trim_ops}" "--output=${trim_result}"
+    RESULT_VARIABLE trim_code ERROR_VARIABLE trim_error OUTPUT_QUIET
+)
+if(NOT trim_code EQUAL 0)
+    message(FATAL_ERROR "transaction prefix edit failed: ${trim_error}")
+endif()
+file(READ "${trim_result}" trimmed)
+string(JSON tail GET "${trimmed}" scenarios 0 lanes 7 segments 2)
+string(JSON tail_id GET "${tail}" id)
+string(JSON tail_frame GET "${tail}" linkedResourceStableId)
+if(NOT tail_id STREQUAL "segment-transaction-write" OR NOT tail_frame STREQUAL "frame-demo/frame-write/sample-35")
+    message(FATAL_ERROR "transaction prefix edits lost the remaining frame target")
+endif()

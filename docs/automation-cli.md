@@ -329,7 +329,9 @@ Relation 身份或语义问题还包含 `objectKind=relation`、Scenario/Relatio
 猜测应修改哪一侧。
 
 非法 Bus/Enum Segment 包含 `objectKind=segment`、Scenario/Lane/Segment 索引、精确
-`.value` 路径，以及紧凑 `waveformContext`。上下文给出 Lane 名称、类型、位宽、signedness、
+`.value` 路径，以及紧凑 `waveformContext`。`objectIndex` 和 `path` 指向输入文件的原始数组下标。
+相邻非法同值段合并后，首要路径对应保留的 Segment ID，`paths` 按时间顺序列出所有参与合并的
+原始值路径，`repairRange` 覆盖合并后的完整区间。上下文给出 Lane 名称、类型、位宽、signedness、
 radix、Segment ID、原值和格式化起止时间，不复制整条波形、Enum 映射或扩展载荷。
 `repairRange` 直接提供 `laneId`、`startTick`、`endTick`，`repairOperations` 为
 `set-range`/`clear-range`。
@@ -566,7 +568,8 @@ Marker 名称与几何问题使用同一门禁；普通 `update-marker` 只要�
 
 - 通用：`name`、`color`、`height`、`visible`、`groupId`。
 - Bus/Enum：`width`、`signed`、`radix`。
-- Enum：`enumMap`，表示完整替换声明映射而不是增量合并。
+- Enum 的 `enumMap` 会完整替换声明映射。更改 `width`、`signed` 或 `radix` 时，
+  会按新属性校验所有保留的编码，包括当前未使用的符号。任一编码不合法会拒绝整批操作。
 - 非 Clock 信号：`clockDomainId`。
 
 Enum 映射替换会按修改后的位宽和有符号属性重新校验全部值；若现有 Segment 或 Event 使用的

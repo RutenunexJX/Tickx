@@ -37,6 +37,7 @@
 #include <QPushButton>
 #include <QRawFont>
 #include <QScrollBar>
+#include <QSignalSpy>
 #include <QScreen>
 #include <QStatusBar>
 #include <QSettings>
@@ -637,6 +638,82 @@ private slots:
             }
         }
         qApp->setPalette(savedPalette); wave::ui::applyTheme(wave::waveformColorScheme(savedPalette));
+    }
+
+    void fitActionFillsOneTick()
+    {
+        wave::MainWindow window(project());
+        window.show();
+        QCoreApplication::processEvents();
+        auto* canvas = window.findChild<wave::WaveCanvas*>();
+        auto* fit = window.findChild<QAction*>("FitScenarioAction");
+        QVERIFY(canvas && fit);
+        canvas->setAsynchronousEditing(true);
+        canvas->selectLaneHeaders({"lane-request"}, "lane-request");
+        const auto range = std::make_pair(wave::Tick{100}, wave::Tick{101});
+        QVERIFY(canvas->setExplicitTimeRange(range));
+        fit->trigger();
+        QCoreApplication::processEvents();
+        QCOMPARE(canvas->visibleTimeRange(), range);
+        QVERIFY(window.statusBar()->currentMessage().contains("Fitted selected range"));
+        QVERIFY(canvas->hasExplicitRangeSelection());
+        QVERIFY(!window.automationSessionState().value("dirty").toBool());
+        QVERIFY(!window.automationSessionState().value("canUndo").toBool());
+    }
+
+    void quickLaneCancelKeepsRedo()
+    {
+        wave::MainWindow window(project());
+        const bool offscreen = QGuiApplication::platformName() == "offscreen";
+        window.show();
+        if (offscreen) window.activateWindow();
+        QCoreApplication::processEvents();
+        auto* canvas = window.findChild<wave::WaveCanvas*>();
+        auto* undo = window.findChild<QAction*>("UndoAction");
+        auto* redo = window.findChild<QAction*>("RedoAction");
+        auto* bit = window.findChild<QToolButton*>("CanvasAddBitButton");
+        QVERIFY(canvas && undo && redo && bit);
+        const auto original = window.project();
+        bit->click();
+        auto* name = canvas->findChild<QLineEdit*>("QuickLaneNameEdit");
+        QVERIFY(name && canvas->hasQuickLaneSetup());
+        QTest::keyClick(name, Qt::Key_Return);
+        QVERIFY(!canvas->hasQuickLaneSetup());
+        const auto added = window.project();
+        QVERIFY(added != original);
+        for (const auto buttonName : {"CanvasAddBitButton", "CanvasAddClockButton", "CanvasAddBusButton"}) {
+            undo->trigger();
+            QVERIFY(window.project() == original);
+            const auto before = window.automationSessionState();
+            QVERIFY(before.value("canRedo").toBool());
+            QVERIFY(!before.value("dirty").toBool());
+            auto* button = window.findChild<QToolButton*>(buttonName);
+            QVERIFY(button);
+            button->click();
+            QVERIFY(canvas->hasQuickLaneSetup());
+            QVERIFY(!window.automationSessionState().value("canRedo").toBool());
+            QTest::keyClick(name, Qt::Key_Escape);
+            QCoreApplication::processEvents();
+            QVERIFY(!canvas->hasQuickLaneSetup());
+            QVERIFY(window.project() == original);
+            const auto after = window.automationSessionState();
+            for (const auto field : {"modelSha256", "canUndo", "canRedo", "dirty"})
+                QCOMPARE(after.value(field), before.value(field));
+            QVERIFY(redo->isEnabled());
+            canvas->setFocus();
+            QSignalSpy triggered(redo, &QAction::triggered);
+            if (offscreen && redo->shortcuts().contains(QKeySequence(Qt::CTRL | Qt::Key_Y))) {
+                QVERIFY(window.isActiveWindow());
+                QTest::keyClick(canvas, Qt::Key_Y, Qt::ControlModifier);
+            } else {
+                redo->trigger();
+            }
+            QCOMPARE(triggered.count(), 1);
+            QVERIFY(window.project() == added);
+            QVERIFY(window.automationSessionState().value("dirty").toBool());
+        }
+        undo->trigger();
+        QVERIFY(window.project() == original);
     }
 
     void styleDialogUndo()

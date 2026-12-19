@@ -27,7 +27,9 @@ public:
 
 class CommandStack {
 public:
-    bool execute(std::unique_ptr<EditCommand> command);
+    // Resolve a provisional edit with replaceLast (commit) or discardLast (cancel).
+    enum class Execution { Normal, Provisional };
+    bool execute(std::unique_ptr<EditCommand> command, Execution mode = Execution::Normal);
     void replaceLast(std::unique_ptr<EditCommand> command);
     bool discardLast();
     bool undoLastAfter(std::size_t baseline);
@@ -45,6 +47,12 @@ public:
     [[nodiscard]] std::optional<std::uint64_t> redoTargetStateId() const noexcept;
 
 private:
+    struct SuspendedRedo {
+        std::uint64_t provisionalState;
+        std::vector<std::unique_ptr<EditCommand>> commands;
+        std::vector<std::uint64_t> states;
+    };
+    std::unique_ptr<SuspendedRedo> suspendedRedo_;
     std::vector<std::unique_ptr<EditCommand>> commands_;
     std::vector<std::uint64_t> stateIds_{0};
     std::size_t cursor_{0};

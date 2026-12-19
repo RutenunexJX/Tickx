@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(Tickx VERSION 0.16.4 LANGUAGES CXX)
+project(Tickx VERSION 0.16.5 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 

@@ -270,7 +270,7 @@ public slots:
     void zoomIn();
     void zoomOut();
     void fitScenario();
-    void fitSelection();
+    bool fitSelection();
     void showClockCycles();
     bool randomizeSelectedRange();
     void refreshModel();

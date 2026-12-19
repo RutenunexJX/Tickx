@@ -2747,13 +2747,9 @@ bool WaveCanvas::applyVisibleTimeSpan(
         anchorTick,
         0,
         scenario_->duration);
-    const double scale = TimelineViewport::fittedPixelsPerTick(0, clampedSpan, waveViewportWidth());
-    pixelsPerTick_ = std::min(scale, 100.0);
+    pixelsPerTick_ = TimelineViewport::fittedPixelsPerTick(0, clampedSpan, waveViewportWidth());
     updateScrollBars();
-    if (scale <= 100.0)
-        scrollTo({std::max<Tick>(0, clampedAnchor - clampedSpan / 2)});
-    else
-        scrollTo(shifted({clampedAnchor}, -waveViewportWidth() / 2.0));
+    scrollTo({std::max<Tick>(0, clampedAnchor - clampedSpan / 2)});
     positionBusPresetPalette();
     viewport()->update();
     return true;
@@ -3241,28 +3237,24 @@ void WaveCanvas::fitScenario()
     if (!scenario_ || scenario_->duration <= 0 || waveViewportWidth() <= 0) {
         return;
     }
-    pixelsPerTick_ = std::min(100.0, TimelineViewport::fittedPixelsPerTick(0, scenario_->duration, waveViewportWidth()));
-    updateScrollBars();
-    scrollTo({});
-    positionBusPresetPalette();
-    viewport()->update();
+    applyVisibleTimeSpan(scenario_->duration, 0);
 }
 
-void WaveCanvas::fitSelection()
+bool WaveCanvas::fitSelection()
 {
     pendingVisibleTimeSpanRestore_.reset();
-    if (!scenario_) return;
+    if (!scenario_) return false;
     if (!selectionRange_ || selectionRange_->second <= selectionRange_->first) {
         fitScenario();
-        return;
+        return false;
     }
     const auto [start, end] = *selectionRange_;
-    const auto duration = std::max<Tick>(1, end - start);
-    pixelsPerTick_ = std::min(100.0, TimelineViewport::fittedPixelsPerTick(0, duration, waveViewportWidth()));
-    updateScrollBars();
-    scrollTo({start});
-    positionBusPresetPalette();
-    viewport()->update();
+    if (start < 0 || end > scenario_->duration) return false;
+    fitPending_ = false;
+    const auto duration = end - start;
+    return applyVisibleTimeSpan(duration, start + duration / 2)
+        && std::abs(xAtTick(start) - headerWidth_) <= 1
+        && std::abs(xAtTick(end) - viewport()->width()) <= 1;
 }
 
 void WaveCanvas::updateRulerScrub(
@@ -4759,9 +4751,9 @@ void WaveCanvas::contextMenuEvent(QContextMenuEvent* event)
         } else if (chosen == clearRange) {
             static_cast<void>(clearExplicitRange());
         } else if (chosen == fitRange) {
-            fitSelection();
-            emit statusMessage(
-                tr("Fitted selected range · right-click or use the range toolbar to continue"));
+            emit statusMessage(fitSelection()
+                ? tr("Fitted selected range · right-click or use the range toolbar to continue")
+                : tr("Could not fit both ends of the selected range"));
         } else if (chosen == editRangeValue) {
             rangeValueEdit_->setFocus(Qt::OtherFocusReason);
             rangeValueEdit_->selectAll();
@@ -7186,6 +7178,7 @@ void WaveCanvas::mousePressEvent(QMouseEvent* event)
                 return;
             }
             selectOnlyMarker(markerId);
+            waveEditPressPosition_ = position;
             cursorInteraction_ = markerHit.boundary
                     == SegmentBoundary::Start
                 ? CursorInteraction::ResizeLockedStart
@@ -8290,6 +8283,10 @@ void WaveCanvas::mouseDoubleClickEvent(QMouseEvent* event)
             event->accept();
             viewport()->update();
         }
+        return;
+    }
+    if (tool_ == Tool::Marker) {
+        event->accept();
         return;
     }
     if (tool_ == Tool::WaveEdit) {
@@ -14041,26 +14038,7 @@ WaveCanvas::computePastePreview(
                         encoded.toStdString());
                 }
             }
-            const auto segmentStart = segment.start;
-            const auto segmentEnd = segment.end;
-            const auto projectedValue = segment.value;
-            auto segmentExtensions = std::move(segment.extensions);
-            segment.extensions.clear();
             insertPreviewSegment(previewLane, std::move(segment));
-            if (!segmentExtensions.empty()) {
-                const auto pasted = std::find_if(
-                    previewLane.segments.begin(),
-                    previewLane.segments.end(),
-                    [segmentStart, segmentEnd, &projectedValue](
-                        const Segment& candidate) {
-                        return candidate.start <= segmentStart
-                            && candidate.end >= segmentEnd
-                            && candidate.value == projectedValue;
-                    });
-                if (pasted != previewLane.segments.end()) {
-                    pasted->extensions = std::move(segmentExtensions);
-                }
-            }
         }
         preview.waveformChanges =
             preview.waveformChanges
@@ -14289,25 +14267,8 @@ WaveCanvas::buildCopiedRangePreview(
             segment.start = preview.start + relative.start;
             segment.end = preview.start + relative.end;
             segment.value = validation.normalizedValue;
-            const auto segmentStart = segment.start;
-            const auto segmentEnd = segment.end;
-            const auto projectedValue = segment.value;
-            auto segmentExtensions = relative.extensions;
+            segment.extensions = relative.extensions;
             insertPreviewSegment(previewLane, std::move(segment));
-            if (!segmentExtensions.empty()) {
-                const auto pasted = std::find_if(
-                    previewLane.segments.begin(),
-                    previewLane.segments.end(),
-                    [segmentStart, segmentEnd, &projectedValue](
-                        const Segment& candidate) {
-                        return candidate.start <= segmentStart
-                            && candidate.end >= segmentEnd
-                            && candidate.value == projectedValue;
-                    });
-                if (pasted != previewLane.segments.end()) {
-                    pasted->extensions = std::move(segmentExtensions);
-                }
-            }
         }
         preview.waveformChanges =
             preview.waveformChanges
@@ -14335,7 +14296,7 @@ WaveCanvas::relationRemovalImpactForProjectedLanes(
     const std::vector<Lane>& projectedLanes) const
 {
     RelationRemovalImpact impact;
-    if (!scenario_ || !project_) return impact;
+    if (!scenario_ || !project_ || scenario_->relations.empty()) return impact;
 
     std::unordered_set<std::string> removedEventIds;
     for (const auto& projectedLane : projectedLanes) {
@@ -14363,7 +14324,9 @@ WaveCanvas::relationRemovalImpactForProjectedLanes(
                 }
                 return linkedEvents.size();
             };
-        for (const auto& segment : projectedLane.segments) {
+        const auto* original = findLane(*scenario_, projectedLane.id);
+        for (std::size_t i = 0; i < projectedLane.segments.size(); ++i) {
+            const auto& segment = projectedLane.segments[i];
             auto eventIndex = reusable([&segment](const Event& event) {
                 return event.linkedSegmentId == segment.id;
             });
@@ -14378,7 +14341,9 @@ WaveCanvas::relationRemovalImpactForProjectedLanes(
                     return event.tick == segment.start;
                 });
             }
-            if (eventIndex != linkedEvents.size()) {
+            if (eventIndex != linkedEvents.size()
+                && shouldLinkWaveformEvent(projectedLane, i, linkedEvents[eventIndex],
+                                           original ? &original->segments : nullptr)) {
                 reused[eventIndex] = true;
             }
         }
@@ -17691,25 +17656,29 @@ void WaveCanvas::updateRangeTransferTargetLanes(const Lane* pointerLane)
         return;
     }
 
-    const auto pointerIndex = static_cast<std::size_t>(
-        std::distance(visibleSignals.begin(), pointer));
-    if (pointerIndex < waveEditRangeGrabLaneOffset_) {
-        waveEditRangeTargetError_ =
-            tr("Not enough target signals above this position");
-        return;
-    }
-    const auto firstTarget =
-        pointerIndex - waveEditRangeGrabLaneOffset_;
-    if (selectedLaneIds_.size() > visibleSignals.size() - firstTarget) {
-        waveEditRangeTargetError_ =
-            tr("Not enough target signals below this position");
-        return;
-    }
-
-    waveEditRangeTargetLaneIds_.reserve(selectedLaneIds_.size());
-    for (std::size_t index = 0; index < selectedLaneIds_.size(); ++index) {
-        waveEditRangeTargetLaneIds_.push_back(
-            visibleSignals.at(firstTarget + index)->id);
+    if (waveEditRangeGrabLaneOffset_ < selectedLaneIds_.size()
+        && selectedLaneIds_[waveEditRangeGrabLaneOffset_] == pointerLane->id) {
+        // Only a vertical transfer maps the selection to a contiguous block.
+        waveEditRangeTargetLaneIds_ = selectedLaneIds_;
+    } else {
+        const auto pointerIndex = static_cast<std::size_t>(
+            std::distance(visibleSignals.begin(), pointer));
+        if (pointerIndex < waveEditRangeGrabLaneOffset_) {
+            waveEditRangeTargetError_ =
+                tr("Not enough target signals above this position");
+            return;
+        }
+        const auto firstTarget = pointerIndex - waveEditRangeGrabLaneOffset_;
+        if (selectedLaneIds_.size() > visibleSignals.size() - firstTarget) {
+            waveEditRangeTargetError_ =
+                tr("Not enough target signals below this position");
+            return;
+        }
+        waveEditRangeTargetLaneIds_.reserve(selectedLaneIds_.size());
+        for (std::size_t index = 0; index < selectedLaneIds_.size(); ++index) {
+            waveEditRangeTargetLaneIds_.push_back(
+                visibleSignals.at(firstTarget + index)->id);
+        }
     }
 
     const auto sourceRange = waveEditOriginalRange_
@@ -18892,7 +18861,11 @@ void WaveCanvas::setScale(const double scale, const int anchorX)
     const auto clampedAnchor = std::clamp(anchorX, headerWidth_, viewport()->width());
     const auto anchorTick = tickAtX(clampedAnchor);
     const auto fit = TimelineViewport::fittedPixelsPerTick(0, scenario_->duration, waveViewportWidth());
-    pixelsPerTick_ = std::clamp(scale, std::min(1.0e-9, fit), 100.0);
+    const auto maximum = std::max({100.0, pixelsPerTick_,
+        TimelineViewport::fittedPixelsPerTick(0, 1, waveViewportWidth())});
+    const auto next = std::clamp(scale, std::min(1.0e-9, fit), maximum);
+    if (next == pixelsPerTick_) return;
+    pixelsPerTick_ = next;
     updateScrollBars();
     scrollTo(shifted({anchorTick}, headerWidth_ - clampedAnchor));
     positionBusPresetPalette();
@@ -19895,9 +19868,10 @@ WaveCanvas::MarkerHit WaveCanvas::markerHitAtPosition(
         const auto [start, end] = markerDisplayRange(*marker);
         const auto left = xAtTick(start);
         const auto right = xAtTick(end);
-        const auto startHit = std::abs(position.x() - left) <= HitRadius;
-        const auto endHit = start != end
-            && std::abs(position.x() - right) <= HitRadius;
+        const auto startDistance = std::abs(position.x() - left);
+        const auto endDistance = std::abs(position.x() - right);
+        const auto startHit = startDistance <= HitRadius;
+        const auto endHit = start != end && endDistance <= HitRadius;
         if (startHit
             || endHit
             || (start != end
@@ -19906,7 +19880,7 @@ WaveCanvas::MarkerHit WaveCanvas::markerHitAtPosition(
                 && position.x() <= std::max(left, right))) {
             return {
                 &*marker,
-                start != end && startHit
+                start != end && startHit && startDistance <= endDistance
                     ? SegmentBoundary::Start
                     : endHit
                         ? SegmentBoundary::End
@@ -19928,6 +19902,8 @@ std::pair<Tick, Tick> WaveCanvas::markerDisplayRange(const Marker& marker) const
         return {marker.start, marker.end};
     }
     const auto [originalStart, originalEnd] = *lockedMarkerOriginalRange_;
+    // The hit radius can place the press several ticks away from the actual edge.
+    if (drawCurrent_ == drawStart_) return {originalStart, originalEnd};
     if (cursorInteraction_ == CursorInteraction::ResizeLockedStart) {
         return {
             std::clamp<Tick>(drawCurrent_, 0, originalEnd),
@@ -21996,10 +21972,13 @@ void WaveCanvas::commitMarker(const QPoint& releasePosition)
         lockedMarkerOriginalRange_.reset();
         return;
     }
-    drawCurrent_ = snappedTick(
-        tickAtX(releasePosition.x()),
-        laneAtY(releasePosition.y()));
+    // Changing the snap modifier during a click is not a drag.
+    drawCurrent_ = lockedMarkerOriginalRange_ && releasePosition.x() == waveEditPressPosition_.x()
+        ? drawStart_
+        : snappedTick(tickAtX(releasePosition.x()), laneAtY(releasePosition.y()));
     const auto interaction = cursorInteraction_;
+    const auto* lockedMarker = lockedMarkerOriginalRange_ ? markerById(selectedMarkerId_) : nullptr;
+    const auto range = lockedMarker ? markerDisplayRange(*lockedMarker) : std::pair<Tick, Tick>{};
     drawing_ = false;
     cursorInteraction_ = CursorInteraction::None;
 
@@ -22020,7 +21999,7 @@ void WaveCanvas::commitMarker(const QPoint& releasePosition)
     if (interaction == CursorInteraction::MoveLocked
         || interaction == CursorInteraction::ResizeLockedStart
         || interaction == CursorInteraction::ResizeLockedEnd) {
-        const auto* marker = markerById(selectedMarkerId_);
+        const auto* marker = lockedMarker;
         if (!marker || !lockedMarkerOriginalRange_) {
             clearMarkerSelection();
             lockedMarkerOriginalRange_.reset();
@@ -22035,25 +22014,8 @@ void WaveCanvas::commitMarker(const QPoint& releasePosition)
         const auto markerName = QString::fromStdString(marker->name);
         const auto previousLocation = markerLocationText(original);
         auto replacement = *marker;
-        if (interaction == CursorInteraction::MoveLocked) {
-            const auto requested = drawCurrent_ - drawStart_;
-            const auto offset = std::clamp(
-                requested,
-                -originalStart,
-                scenario_->duration - originalEnd);
-            replacement.start = originalStart + offset;
-            replacement.end = originalEnd + offset;
-        } else if (interaction == CursorInteraction::ResizeLockedStart) {
-            replacement.start = std::clamp<Tick>(
-                drawCurrent_,
-                0,
-                originalEnd);
-        } else {
-            replacement.end = std::clamp<Tick>(
-                drawCurrent_,
-                originalStart,
-                scenario_->duration);
-        }
+        replacement.start = range.first;
+        replacement.end = range.second;
         const auto changed = replacement.start != originalStart
             || replacement.end != originalEnd;
         if (changed) {
